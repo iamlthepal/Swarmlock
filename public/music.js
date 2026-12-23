@@ -25,6 +25,7 @@ export class Music {
     this.timer = null;
     this.playing = false;
     this.volume = Number(localStorage.getItem('zc-music-vol') ?? 0.5);
+    this.base = this.volume;   // the settings slider scales this
     this.muted = localStorage.getItem('zc-music-muted') === '1';
   }
 
@@ -56,6 +57,11 @@ export class Music {
     this.playing = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  setLevel(v) {
+    this.volume = v * this.base;
+    if (this.out && !this.muted) this.out.gain.setTargetAtTime(this.volume * 0.5, this.ctx.currentTime, 0.1);
   }
 
   toggleMute() {

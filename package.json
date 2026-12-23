@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Swarmlock: top-down zombie survival for 1-6 players",
+  "description": "Swarmlock: top-down zombie survival for 1-10 players",
   "scripts": {
     "start": "node server/index.js"
   },

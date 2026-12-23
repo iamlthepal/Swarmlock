@@ -20,12 +20,13 @@
         <input id="codeInput" maxlength="5" placeholder="CODE" autocomplete="off">
         <button id="joinBtn">Join</button>
       </div>
+      <button class="ghost openSettings">Settings</button>
       <p id="menuErr" class="err"></p>
       <p id="padMenuHint" class="small hidden"></p>
       <div class="help">
-        <b>WASD</b> move &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> shoot &nbsp; <b>Q</b> swap weapon &nbsp; <b>F</b> flashlight on/off &nbsp; <b>G</b> / middle-click ping<br>
-        <b>E</b> revive teammate / open loot crate / use gate keypad &nbsp; <b>M</b> music on/off<br>
-        🎮 <b>Controller:</b> left stick move · right stick aim · <b>RT/R2</b> shoot · <b>A/✕</b> interact · <b>Y/△</b> swap · <b>LB/L1</b> flashlight · <b>D-pad ▲</b> ping · <b>A/✕</b> in menus to host
+        <b>WASD</b> move &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> shoot &nbsp; <b>1–5</b> / <b>wheel</b> / <b>Q</b> weapons &nbsp; <b>G</b> throw shield / grenade / Molotov, <b>T</b> switch &nbsp; <b>F</b> flashlight on/off &nbsp; <b>C</b> / middle-click ping<br>
+        <b>E</b> revive / open crate / repair / keypad &nbsp; <b>Shift</b> sprint &nbsp; <b>V</b> voice chat &nbsp; <b>X</b> use a skill point &nbsp; <b>B</b> shoulder cannon skills &nbsp; <b>Esc</b> menu and settings<br>
+        🎮 <b>Controller:</b> left stick move · right stick aim · <b>RT/R2</b> shoot · <b>LT/L2</b> throw, <b>D-pad ◀</b> switch · <b>A/✕</b> interact · <b>Y/△</b> swap · <b>LB/L1</b> flashlight · <b>L3</b> sprint · <b>R3</b> voice · <b>D-pad ▲</b> ping · <b>Menu/Options</b> settings · <b>A/✕</b> in menus to host
       </div>
     </div>
   </div>
@@ -36,17 +37,19 @@
       <div id="codeBig">-----</div>
       <button id="copyBtn">Copy invite link</button>
       <p id="lanInfo" class="small"></p>
+      <button id="micBtn" class="bots"><b>🎤 VOICE CHAT: OFF</b><span></span></button>
       <p class="label">GAME MODE</p>
       <div id="modeRow">
         <button id="modeCoop" class="mode" data-mode="coop"><b>Co-op</b><span>Everyone finds their own key. Escape together, level after level.</span></button>
         <button id="modeRace" class="mode" data-mode="race"><b>Last One Out</b><span>1 key for all players. First one out wins.</span></button>
       </div>
+      <button id="mapBtn" class="bots"><b>FIRST MAP</b><span></span></button>
       <button id="botsBtn" class="bots"><b>BOTS: OFF</b><span>Turn on to fill empty slots with AI survivors</span></button>
       <p id="modeHint" class="small hidden"></p>
       <ul id="plist"></ul>
       <button id="startBtn" class="primary">Start game</button>
       <p id="waitMsg" class="small">Waiting for the host to start…</p>
-      <button id="leaveBtn" class="ghost">Leave lobby</button>
+      <button class="ghost openSettings">Settings</button><button id="leaveBtn" class="ghost">Leave lobby</button>
     </div>
   </div>
 
@@ -75,6 +78,17 @@
       <div id="ppHint" class="small"></div>
     </div>
   </div>
+
+  <div id="lootpick" class="hidden">
+    <div id="lpTitle" class="pp-title"></div>
+    <div id="lpCards"></div>
+    <div class="lp-time"><div id="lpBar"></div></div>
+    <div id="lpHint" class="small"></div>
+  </div>
+
+  <div id="tree" class="hidden"></div>
+
+  <div id="settings" class="hidden"></div>
 
   <div id="keypad" class="hidden">
     <div class="kp">

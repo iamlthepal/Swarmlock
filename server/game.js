@@ -1,20 +1,20 @@
-import { updateBot, makeBotState, BOT_NAMES } from './bots.js';
+import { updateBot, makeBotState, lineClear, buildField, stepDir, BOT_NAMES } from './bots.js';
+import { buildCity, CITY } from './city.js';
 // Authoritative game simulation + lobby room.
-// One Room per lobby code. Up to 6 players.
+// One Room per lobby code. Up to 10 players.
 
-export const MAX_PLAYERS = 6;
+export const MAX_PLAYERS = 10;
 const TICK_RATE = 30;
 const DT = 1 / TICK_RATE;
 
 // World layout: play area on the left, a wall with a locked gate, escape zone on the right.
-const W = 3200;
-const H = 2000;
-const GATE_X = 2900;          // left edge of the gate wall
+// Normal level size. The Dead City is far bigger (see city.js), so rooms carry their own size.
+const W = 4800;
+const H = 3000;
+const GATE_X = 4500;          // left edge of the gate wall
 const WALL_W = 40;
 const GATE_GAP = 180;         // height of the gate opening
 const CELL = 25;              // flow-field cell size
-const GW = Math.ceil(W / CELL);
-const GH = Math.ceil(H / CELL);
 
 const PLAYER_R = 14;
 const PLAYER_SPEED = 210;
@@ -22,7 +22,8 @@ const REVIVE_TIME = 3;
 const BLEED_TIME = 30;
 const KEYPAD_RANGE = 80;
 
-const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#ba68c8', '#fff176'];
+const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#ba68c8', '#fff176',
+  '#ff8a65', '#b0bec5', '#8c9eff', '#a1887f'];
 
 const WEAPONS = {
   pistol: { dmg: 26, rate: 0.26, speed: 950, spread: 0.035, pellets: 1, life: 0.8, pierce: 1, ammo: Infinity },
@@ -35,7 +36,32 @@ const WEAPONS = {
   // Loot-crate only. Flames shoot out fast, slow down (drag) and reach ~315 px,
   // passing through the crowd and setting zombies on fire.
   flamer: { dmg: 6, rate: 0.05, speed: 700, spread: 0.2, pellets: 2, life: 0.6, drag: 0.965, pierce: 99, ammo: 240, fire: true },
+  magnum: { dmg: 85, rate: 0.5, speed: 1300, spread: 0.015, pellets: 1, life: 0.8, pierce: 2, ammo: 36 },
+  crossbow: { dmg: 120, rate: 0.9, speed: 1100, spread: 0.005, pellets: 1, life: 0.9, pierce: 3, ammo: 24, kind: 1 },
+  lmg: { dmg: 20, rate: 0.09, speed: 1100, spread: 0.07, pellets: 1, life: 0.8, pierce: 2, ammo: 200 },
+  // Loot-crate only. Grenades burst on whatever they hit (never hurting survivors);
+  // tesla bolts jump to nearby zombies.
+  launcher: { dmg: 40, rate: 1, speed: 620, spread: 0.02, pellets: 1, life: 0.9, pierce: 1, ammo: 16, kind: 2, blast: 130 },
+  tesla: { dmg: 32, rate: 0.2, speed: 1300, spread: 0.02, pellets: 1, life: 0.4, pierce: 1, ammo: 90, kind: 3, chain: 3 },
+  minigun: { dmg: 15, rate: 0.045, speed: 1100, spread: 0.1, pellets: 1, life: 0.75, pierce: 2, ammo: 450 },
 };
+// Crates offer better guns as you go: each level, and every 3 crates you open on it, moves you up a tier.
+const CRATE_TIERS = [['smg', 'shotgun', 'magnum', 'crossbow', 'dualp'], ['rifle', 'lmg', 'dualsmg', 'flamer'], ['launcher', 'tesla', 'minigun']];
+const GUN_INFO = {
+  smg: 'Fast and steady', shotgun: 'Huge damage up close', magnum: 'Hits hard, goes through 2', crossbow: 'Nearly silent, goes through 3',
+  dualp: 'A pistol in each hand', rifle: 'Long range, goes through 4', lmg: '200 rounds of steady fire', dualsmg: 'Sprays bullets from both hands',
+  flamer: 'Burns whole crowds', launcher: 'Blasts a whole group', tesla: 'Lightning jumps between zombies', minigun: '450 rounds, very loud',
+};
+const LOOT_TIME = 20;   // seconds to choose what to take from a crate
+const FLOOR_WEAPONS = ['smg', 'shotgun', 'rifle', 'magnum', 'crossbow', 'lmg'];
+const CRATE_LABEL = { flamer: 'FLAMETHROWER', dualp: 'DUAL PISTOLS', dualsmg: 'DUAL SMGs', launcher: 'GRENADE LAUNCHER', tesla: 'TESLA GUN' };
+// Do the segments a-b and c-d cross?
+function segsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+  return o(ax, ay, bx, by, cx, cy) !== o(ax, ay, bx, by, dx, dy) && o(cx, cy, dx, dy, ax, ay) !== o(cx, cy, dx, dy, bx, by);
+}
+const DEFLECT_DMG = { spray: 40, bile: 110, bone: 60 };
+const BLAST_R = 120, CHAIN_R = 170;
 const BURN_TIME = 2.5;
 const BURN_DPS = 14;
 
@@ -48,13 +74,14 @@ const ZTYPES = {
 // kill streaks multiply them: each kill within 2.5 s of your last adds +10%, up to x2.
 // Noise: how far (px) each weapon's shots carry. Idle zombies in range come to
 // investigate; close to the source they go straight for you.
-const NOISE = { pistol: 520, dualp: 560, smg: 600, dualsmg: 640, shotgun: 760, rifle: 700, flamer: 380 };
+const NOISE = { pistol: 520, dualp: 560, smg: 600, dualsmg: 640, shotgun: 760, rifle: 700, flamer: 380,
+  magnum: 780, crossbow: 110, lmg: 720, launcher: 420, tesla: 450, minigun: 820 };
 const NOTICE_LIGHT = 300, NOTICE_DARK = 150;   // how close an idle zombie spots you, flashlight on / off
-// Flashlight battery: 0-100, drains while the light is on (~3 minutes from full).
-const BATTERY_DRAIN = 0.55, BATTERY_PICKUP = 50;
+// Flashlight battery: 0-100, drains while the light is on (~5 minutes from full).
+const BATTERY_DRAIN = 0.33, BATTERY_PICKUP = 50;
 // Settings rotate level by level: each has its own obstacles and look.
-const THEMES = ['city', 'hospital', 'subway', 'forest'];
-const THEME_NAMES = { city: 'THE STREETS', hospital: 'THE HOSPITAL', subway: 'THE SUBWAY', forest: 'THE FOREST' };
+const THEMES = ['deadcity', 'city', 'hospital', 'subway', 'forest'];
+const THEME_NAMES = { city: 'THE STREETS', hospital: 'THE HOSPITAL', subway: 'THE SUBWAY', forest: 'THE FOREST', deadcity: 'THE DEAD CITY' };
 const PING_KINDS = ['go', 'key', 'loot', 'item', 'zombie', 'boss', 'gate', 'help', 'revive'];
 // Perks: after each co-op escape every survivor picks 1 of 3. They stack up to `max`
 // and last for the whole run.
@@ -69,6 +96,11 @@ export const PERKS = {
   medic:     { name: 'Field Medic',   max: 2, desc: 'Revive teammates 40% faster' },
   grit:      { name: 'Grit',          max: 2, desc: 'Take 50% longer to bleed out when down' },
   scavenger: { name: 'Scavenger',     max: 2, desc: 'Open crates 50% faster, grab items from further away' },
+  // high risk, high reward
+  bloodrush: { name: 'Bloodrush',     max: 2, desc: 'With 5+ zombies close: fire 20% faster and earn 25% more XP' },
+  roll:      { name: 'On a Roll',     max: 2, desc: '10 kills without being hit: 5 seconds of double damage' },
+  laststand: { name: 'Last Stand',    max: 2, desc: 'Go down fighting: keep your main gun at full speed for 6 seconds' },
+  beacon:    { name: 'Light Bearer',  max: 2, desc: 'With your flashlight on or carrying a part: teammates near you do 10% more damage' },
   second:    { name: 'Second Wind',   max: 2, desc: 'Once per level, get back up by yourself 4s after going down' },
 };
 const PICK_TIME = 20;                // seconds to choose a perk
@@ -76,6 +108,15 @@ const pk = (p, id) => (p.perks && p.perks[id]) || 0;
 
 const BOT_FILL = 4;                         // bots top the team up to this many players
 const BOT_WS = { readyState: 0, send() {} }; // bots have no connection
+// Power switch: one lever hides on each map. Pulling it lights the whole map, then it moves.
+const POWER_TIME = 90;
+const REPAIR_TIME = 4;       // seconds of holding E to repair the fuse box
+const SPRINT_SPEED = 1.5, SPRINT_TIME = 4, SPRINT_REST = 7;   // seconds to run out of breath / to recover
+const LAMP_MAX = { long: 2, wide: 2, rear: 1, bar: 1 };      // flashlight upgrades, kept for the whole run
+const DOWN_FIRE = 1.6;        // downed players fire a pistol this much slower
+const DOWN_BITE = 0.08;       // each point of zombie damage takes this many seconds off a downed player's time
+const KILL_XP = { walker: 10, runner: 15, brute: 45, boss: 300 };
+const xpNeed = (lv) => 100 + 60 * lv;                        // XP to fill the bar
 const WIDE_BEAM_TIME = 20;   // seconds a wide-beam pickup lasts (the last 3 s flicker back to normal)
 const RACE_GATE_WINDOW = 10; // seconds the gate stays open after the first player escapes
 const KILL_POINTS = { walker: 10, runner: 15, brute: 50, boss: 500 };
@@ -90,6 +131,14 @@ const BOSSES = [
   { name: 'The Butcher', variant: 2 },
   { name: 'Rot King', variant: 3 },
 ];
+// Every 5th swarm of the run brings the Colossus: huge, armoured, and it sprays acid.
+const BIG_EVERY = 5, BIG_R = 52, BIG_XP = 900;
+const THROW_MAX = { dome: 2, frag: 3, fire: 3 };
+const RAIL_EVERY = 15, RAIL_LOCK = 0.8, RAIL_SEE = 650, RAIL_REACH = 950, RAIL_DMG = 700, RAIL_BOSS = 170, RAIL_POP = 110, PEA_DMG = 3, PEA_GAP = 0.2, PEA_SEE = 420;
+const CANNON_MAX = 4;   // steps in each of the cannon's 3 branches: p.cn = [pea shooter, railgun, support] (named in client.js CANNON)   // shoulder railgun
+const OVER_MAX = 100, OVER_TIME = 40;   // overshield: soaks up everything until it's gone or runs out
+const TOTEM_R = 150, TOTEM_TIME = 30, TOTEM_BLAST = 430, TOTEM_REST = 90;   // green light: reach, seconds lit, blast reach, seconds until it's back
+const DOME_R = 210, DOME_TIME = 14;   // the thrown shield: how wide, and how many seconds it lasts
 const BOSS_R = 30;
 const BOSS_SPEED = 64;
 const BOSS_DMG = 26;
@@ -101,14 +150,16 @@ const BOSS_ATTACKS = {
   1: ['belch', 'spawn', 'belch'],          // Bloated Belcher: toxic gas cone, bursts out runners
   2: ['charge', 'hook', 'sweep'],          // The Butcher: bull charge, chain hook pull, cleaver sweep
   3: ['spikes', 'summon', 'teleport', 'spikes'], // Rot King: bone shard rings, raises the dead, teleports
+  4: ['spray', 'slam', 'spray', 'charge', 'spikes', 'summon'], // The Colossus: a long acid spray to deflect, plus some of everything
 };
 const ATTACK_RANGE = {
+  spray: [0, 720],
   spit: [0, 650], slam: [0, 130], belch: [0, 300], spawn: [0, 900],
   charge: [120, 700], hook: [150, 560], sweep: [0, 115],
   spikes: [0, 650], summon: [0, 1000], teleport: [380, 4000],
 };
 // Wind-up time: the boss stops and telegraphs before the attack lands.
-const WINDUP = { spit: 0.6, slam: 0.75, belch: 0.8, spawn: 1.0, charge: 0.9, hook: 0.55, sweep: 0.5, spikes: 0.85, summon: 1.1, teleport: 0.8 };
+const WINDUP = { spray: 0.9, spit: 0.6, slam: 0.75, belch: 0.8, spawn: 1.0, charge: 0.9, hook: 0.55, sweep: 0.5, spikes: 0.85, summon: 1.1, teleport: 0.8 };
 
 // Loot upgrades. Each player keeps theirs for the whole run (they carry over between levels).
 const MAX_UPGRADE = 5;
@@ -206,7 +257,31 @@ export class Room {
     // Bots fill empty slots (up to BOT_FILL players) when the host turns them on.
     this.bots = false;
     // grid info the bots use for pathfinding
-    this.cell = CELL; this.gw = GW; this.gh = GH; this.w = W; this.h = H; this.gateX = GATE_X; this.dt = DT;
+    this.cell = CELL; this.dt = DT;
+    this.firstMap = THEMES[0];   // the host picks which map a run starts on
+    this.setSize(W, H, GATE_X);
+  }
+
+  setSize(w, h, gateX) {
+    this.w = w; this.h = h; this.gateX = gateX;
+    this.gw = Math.ceil(w / CELL); this.gh = Math.ceil(h / CELL);
+    this.area = (w * h) / (3200 * 2000);   // compared with the original maps: scales how much is placed
+    this.flow = null; this.flowQ = null;
+  }
+
+  // Voice chat: pass one small sound packet on to everyone else. Nothing is stored.
+  voice(p, data) {
+    if (data.length < 2 || data.length > 1200) return;
+    const now = Date.now();
+    p.vTokens = Math.min(90, (p.vTokens ?? 90) + (now - (p.vLast || now)) * 0.06);
+    p.vLast = now;
+    if (p.vTokens < 1) return;
+    p.vTokens--;
+    const out = Buffer.allocUnsafe(data.length + 2);
+    out.writeUInt16BE(p.id & 0xffff, 0);
+    data.copy(out, 2);
+    // someone on a slow connection misses words rather than falling further and further behind
+    for (const q of this.players.values()) if (q !== p && q.ws.readyState === 1 && q.ws.bufferedAmount < 48000) q.ws.send(out);
   }
 
   humans() { return [...this.players.values()].filter((p) => !p.bot); }
@@ -243,6 +318,7 @@ export class Room {
   removePlayer(p) {
     if (!this.players.has(p.id)) return;
     this.players.delete(p.id);
+    if (this.state === 'playing') this.dropParts(p);
     if (this.hostId === p.id) {
       const next = this.humans()[0];
       this.hostId = next ? next.id : null;
@@ -270,6 +346,7 @@ export class Room {
       mode: this.mode,
       bots: this.bots,
       botFill: BOT_FILL,
+      map: { id: this.firstMap, name: THEME_NAMES[this.firstMap] },
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
     });
   }
@@ -284,14 +361,33 @@ export class Room {
       case 'input': {
         const i = p.input;
         i.up = !!m.up; i.down = !!m.down; i.left = !!m.left; i.right = !!m.right;
-        i.shoot = !!m.shoot; i.interact = !!m.interact;
+        i.shoot = !!m.shoot; i.interact = !!m.interact; i.sprint = !!m.sprint;
         if (Number.isFinite(m.aim)) i.aim = m.aim;
         i.mx = Number.isFinite(m.mx) ? clamp(m.mx, -1, 1) : 0;
         i.my = Number.isFinite(m.my) ? clamp(m.my, -1, 1) : 0;
         break;
       }
       case 'swap':
-        if (this.state === 'playing' && p.special) p.weapon = p.weapon === 'pistol' ? p.special.type : 'pistol';
+        // next (or previous) weapon you carry
+        if (this.state === 'playing') {
+          const all = ['pistol', ...p.guns.map((g) => g.type)];
+          this.holdGun(p, (all.indexOf(p.weapon) + (m.d === -1 ? all.length - 1 : 1)) % all.length);
+        }
+        break;
+      case 'throw':
+        if (this.state === 'playing') this.throwItem(p, m);
+        break;
+      case 'cannon':
+        if (this.state === 'playing') this.growCannon(p, m.b);
+        break;
+      case 'nextThrow':
+        if (this.state === 'playing') this.nextThrow(p);
+        break;
+      case 'mash':
+        if (this.state === 'playing') this.mash(p);
+        break;
+      case 'slot':
+        if (this.state === 'playing') this.holdGun(p, m.n - 1);
         break;
       case 'code':
         if (this.state === 'playing') this.tryCode(p, String(m.code || ''));
@@ -305,8 +401,9 @@ export class Room {
         if (!Number.isFinite(m.x) || !Number.isFinite(m.y)) break;
         const kind = PING_KINDS.includes(m.kind) ? m.kind : 'go';
         p.lastPing = now;
-        this.fx.push({ k: 'ping', id: p.id, x: r1(clamp(m.x, 0, W)), y: r1(clamp(m.y, 0, H)), kind,
+        this.fx.push({ k: 'ping', id: p.id, x: r1(clamp(m.x, 0, this.w)), y: r1(clamp(m.y, 0, this.h)), kind,
           label: String(m.label || '').replace(/[^A-Za-z0-9 !'.\-]/g, '').slice(0, 18) });
+        if (kind === 'key') this.sendBotToKey(clamp(m.x, 0, this.w), clamp(m.y, 0, this.h));
         break;
       }
       case 'light':
@@ -317,6 +414,18 @@ export class Room {
           this.mode = m.mode;
           this.broadcastLobby();
         }
+        break;
+      case 'map':
+        if (p.id === this.hostId && this.state === 'lobby') {
+          this.firstMap = THEMES[(THEMES.indexOf(this.firstMap) + (m.d === -1 ? THEMES.length - 1 : 1)) % THEMES.length];
+          this.broadcastLobby();
+        }
+        break;
+      case 'claim':
+        if (this.state === 'playing' && p.sp > 0 && !p.loot && !p.downed && !p.dead) this.offerSkill(p);
+        break;
+      case 'loot':
+        if ((this.state === 'playing' || this.state === 'intermission') && p.loot && Number.isInteger(m.i) && p.loot.opts[m.i]) this.takeLoot(p, m.i);
         break;
       case 'perk':
         if (this.state === 'intermission' && p.offer && p.offer.includes(m.id)) this.takePerk(p, m.id);
@@ -336,6 +445,21 @@ export class Room {
     }
   }
 
+  // Someone pinged a key card: if a bot may take it, that bot now knows where it is and goes.
+  sendBotToKey(x, y) {
+    const key = this.keys.find((k) => !k.entered && !k.eaten && !k.hid && k.carrier === null && dist2(k.x, k.y, x, y) < 90 * 90);
+    if (!key) return;
+    const owner = this.players.get(key.owner);
+    let bot = owner && !owner.dead ? owner : null;
+    if (!bot) {
+      bot = this.standing().filter((b) => b.bot).sort((a, b) => dist2(a.x, a.y, x, y) - dist2(b.x, b.y, x, y))[0];
+    }
+    if (!bot || !bot.bot || bot.downed) return;
+    bot.bot.mem.set('k' + key.id, { kind: 'key', ref: key, x: key.x, y: key.y });
+    bot.bot.think = 0;
+    this.fxMsg(`${bot.name}: on my way to that key card!`);
+  }
+
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -352,15 +476,19 @@ export class Room {
     for (const p of this.players.values()) {
       Object.assign(p, {
         hp: 100, downed: false, dead: false, bleed: 0, rv: 0,
-        weapon: 'pistol', special: null, cd: 0, aim: 0,
+        weapon: 'pistol', special: null, guns: [], cover: null, over: 0, overT: 0, cn: [0, 0, 0], cp: 0, railT: RAIL_EVERY, peaT: 0, lock: null, th: { dome: 1, frag: 1, fire: 0 }, thSel: 'dome', thT: 0, hook: null, cd: 0, aim: 0,
         kills: 0, revives: 0, score: 0, streak: 0, lastKill: -99, escaped: 0, beamT: 0,
         battery: 100, light: true, noiseR: 0, perks: {}, offer: null, swUsed: 0, selfRv: 0,
-        up: { dmg: 0, rate: 0, mag: 0 }, armor: 0, armorTier: 0, openT: 0,
+        up: { dmg: 0, rate: 0, mag: 0 }, armor: 0, armorTier: 0, openT: 0, loot: null, parts: [], roll: 0, burstT: 0, lastT: 0, aura: 0,
+        xp: 0, xl: 0, sp: 0, danger: 1, stam: 1, tired: false, lamp: { long: 0, wide: 0, rear: 0, bar: 0 },
       });
     }
     this.nextLevel();
     this.stop();
-    this.timer = setInterval(() => this.tick(), 1000 / TICK_RATE);
+    this.timer = setInterval(() => {
+      // a fault in one lobby must not stop the others
+      try { this.tick(); } catch (e) { if (!(this.faults = (this.faults || 0) + 1 & 63) || this.faults === 1) console.error(`Lobby ${this.code}:`, e); }
+    }, 1000 / TICK_RATE);
   }
 
   backToLobby() {
@@ -373,6 +501,8 @@ export class Room {
   }
 
   nextLevel() {
+    this.sentThings = null;
+    if (this.level === 0) this.swarmN = 0;
     this.level++;
     this.state = 'playing';
     this.seed = (Math.random() * 2 ** 31) | 0;
@@ -381,6 +511,8 @@ export class Room {
     this.bullets = [];
     this.bossShots = [];
     this.hazards = [];
+    this.thrown = []; this.domes = []; this.totems = [];
+    for (const p of this.players.values()) p.hook = null;
     this.pickups = [];
     this.fx = [];
     this.levelTime = 0;
@@ -391,24 +523,34 @@ export class Room {
     this.closeTimer = 0;     // race: seconds until the gate shuts after the first escape
 
     const n = this.players.size;
-    this.spawn = { x: 220, y: H / 2 };
-    const gateY = 300 + this.rng() * (H - 600);
+    this.theme = THEMES[(THEMES.indexOf(this.firstMap) + this.level - 1) % THEMES.length];
+    this.mega = this.theme === 'deadcity';
+    if (this.mega) this.setSize(CITY.w, CITY.h, CITY.gateX); else this.setSize(W, H, GATE_X);
+    this.areas = []; this.rooms = []; this.portals = []; this.floors = []; this.cityLoot = [];
+    const deep = this.mega ? CITY.streetH : this.h;   // the gate is always on the street level
+    this.spawn = { x: 220, y: this.h / 2 };
+    const gateY = 300 + this.rng() * (deep - 600);
     this.gate = { y: gateY };
-    this.keypad = { x: GATE_X - 55, y: gateY - GATE_GAP / 2 - 60 };
-    this.exitZone = { x: GATE_X + WALL_W, y: 0, w: W - GATE_X - WALL_W, h: H };
+    this.keypad = { x: this.gateX - 55, y: gateY - GATE_GAP / 2 - 60 };
+    this.exitZone = { x: this.gateX + WALL_W, y: 0, w: this.w - this.gateX - WALL_W, h: deep };
 
-    this.theme = THEMES[(this.level - 1) % THEMES.length];
     this.buildMap();
 
     // Players respawn at the start area. Downed/dead come back with partial health.
     let i = 0;
     for (const p of this.players.values()) {
       const a = (i / Math.max(1, n)) * Math.PI * 2;
-      p.x = this.spawn.x + Math.cos(a) * 50;
-      p.y = this.spawn.y + Math.sin(a) * 50;
+      // in the Dead City everyone starts in a different place
+      const at = this.mega ? this.starts[i % this.starts.length] : null;
+      p.x = at ? at.x : this.spawn.x + Math.cos(a) * 50;
+      p.y = at ? at.y : this.spawn.y + Math.sin(a) * 50;
+      p.start = { x: p.x, y: p.y };
+      if (p.loot) this.takeLoot(p, p.loot.safe);
+      p.opened = 0;
+      if (p.bot) p.bot = makeBotState();
       if (p.downed || p.dead) p.hp = 60;
       else p.hp = Math.min(100, p.hp + 30);
-      p.battery = Math.max(p.battery, 40);   // a fresh level always starts with some charge
+      p.battery = Math.max(p.battery, 60);   // a fresh level always starts with some charge
       p.downed = false; p.dead = false; p.bleed = 0; p.rv = 0; p.selfRv = 0; p.swUsed = 0;
       p.keys = [];
       i++;
@@ -416,13 +558,16 @@ export class Room {
 
     this.placeKeys();
     this.placePickups();
+    this.placeSwitch();
     this.spawnBoss();
+    this.hideKeys();
+    this.placeParts();
 
     // Waves: calm countdown -> swarm -> cooldown -> swarm ...
-    this.wave = { state: 'calm', timer: 25, index: 0, toSpawn: 0, spawnAcc: 0 };
+    this.wave = { state: 'calm', timer: this.mega ? 50 : 35, index: 0, toSpawn: 0, spawnAcc: 0 };
 
     // A few idle wanderers already roam the level.
-    const idle = 4 + this.level * 2 + n;
+    const idle = Math.round((4 + this.level * 2 + n) * 1.6) + (this.mega ? 40 : 0);
     for (let k = 0; k < idle; k++) this.spawnZombie(true);
 
     this.computeFlow();
@@ -430,18 +575,25 @@ export class Room {
       t: 'level',
       lv: this.level,
       theme: this.theme,
-      w: W, h: H,
+      w: this.w, h: this.h,
       seed: this.seed,
       obstacles: this.obstacles,
       wall: this.wallRects,
       door: this.door,
-      gateX: GATE_X, wallW: WALL_W,
+      gateX: this.gateX, wallW: WALL_W,
       keypad: this.keypad,
       exitZone: this.exitZone,
       tracks: this.theme === 'subway' ? this.tracks : [],
       spawn: this.spawn,
+      areas: this.areas, rooms: this.rooms, portals: this.portals, floors: this.floors,
     });
     this.fxMsg(`Level ${this.level}: ${THEME_NAMES[this.theme]}`);
+    if (this.mega) {
+      for (const p of this.players.values()) {
+        const a = this.areas.find((r) => pointInRect(p.x, p.y, r));
+        this.fx.push({ k: 'msg', id: p.id, text: `You are in: ${a ? a.name : 'THE STREETS'}. Blue stairs lead between the street and the basement` });
+      }
+    }
     this.fxMsg(this.mode === 'race'
       ? 'LAST ONE OUT: there is ONE key. Find it, open the gate, first one out wins!'
       : 'Find your passcode key, then enter it at the gate');
@@ -450,17 +602,27 @@ export class Room {
   buildMap() {
     const rng = this.rng;
     const gy = this.gate.y;
+    const deep = this.mega ? CITY.streetH : this.h;
     // Gate wall with a door in the gap.
     this.wallRects = [
-      { x: GATE_X, y: 0, w: WALL_W, h: gy - GATE_GAP / 2 },
-      { x: GATE_X, y: gy + GATE_GAP / 2, w: WALL_W, h: H - (gy + GATE_GAP / 2) },
+      { x: this.gateX, y: 0, w: WALL_W, h: gy - GATE_GAP / 2 },
+      { x: this.gateX, y: gy + GATE_GAP / 2, w: WALL_W, h: deep - (gy + GATE_GAP / 2) },
     ];
-    this.door = { x: GATE_X, y: gy - GATE_GAP / 2, w: WALL_W, h: GATE_GAP };
+    this.door = { x: this.gateX, y: gy - GATE_GAP / 2, w: WALL_W, h: GATE_GAP };
+
+    if (this.mega) {
+      const c = buildCity(this, gy);
+      Object.assign(this, { obstacles: c.obstacles, areas: c.areas, rooms: c.rooms, portals: c.portals, floors: c.floors, cityLoot: c.loot, starts: c.starts });
+      this.spawn = this.starts[0];
+      this.rebuildSolids();
+      this.reach = buildField(this, this.spawn.x, this.spawn.y);
+      return;
+    }
 
     // Keep clear areas around important spots.
     this.clearSpots = [
       { x: this.spawn.x, y: this.spawn.y, r: 220 },
-      { x: GATE_X - 120, y: gy, r: 220 },
+      { x: this.gateX - 120, y: gy, r: 220 },
       { x: this.keypad.x, y: this.keypad.y, r: 90 },
     ];
 
@@ -469,7 +631,7 @@ export class Room {
     // Place one obstacle at (x, y) if it doesn't crowd others or block key spots.
     const put = (x, y, w, h, kind, gap = GAP) => {
       const rect = { x, y, w, h, kind };
-      if (x < 40 || y < 40 || x + w > GATE_X - 40 || y + h > H - 40) return false;
+      if (x < 40 || y < 40 || x + w > this.gateX - 40 || y + h > this.h - 40) return false;
       const overlaps = obstacles.some((o) =>
         x < o.x + o.w + gap && x + w + gap > o.x && y < o.y + o.h + gap && y + h + gap > o.y);
       if (overlaps) return false;
@@ -479,11 +641,12 @@ export class Room {
     };
     // Scatter `count` obstacles sized between the given width/height ranges.
     const tryPlace = (minW, maxW, minH, maxH, count, kind, gap = GAP) => {
+      count = Math.round(count * this.area);
       let placed = 0;
       for (let tries = 0; tries < count * 40 && placed < count; tries++) {
         const w = minW + rng() * (maxW - minW);
         const h = minH + rng() * (maxH - minH);
-        if (put(80 + rng() * (GATE_X - 160 - w), 80 + rng() * (H - 160 - h), w, h, kind, gap)) placed++;
+        if (put(80 + rng() * (this.gateX - 160 - w), 80 + rng() * (this.h - 160 - h), w, h, kind, gap)) placed++;
       }
     };
 
@@ -495,18 +658,18 @@ export class Room {
       tryPlace(28, 50, 28, 50, 16, 'cabinet', 50);
     } else if (this.theme === 'subway') {
       // Two train lines cross the station; gaps between the cars let you cross the tracks.
-      this.tracks = [H * 0.3, H * 0.72].map((y) => r1(y));
+      this.tracks = [this.h * 0.2, this.h * 0.5, this.h * 0.8].map((y) => r1(y));
       for (const ty of this.tracks) {
         let x = 120 + rng() * 200;
-        while (x < GATE_X - 400) {
+        while (x < this.gateX - 400) {
           const len = 280 + rng() * 180;
           if (rng() < 0.75) put(x, ty - 38, len, 76, 'train', 40);
           x += len + 220 + rng() * 260;
         }
       }
       // Support pillars in a loose grid, then benches and turnstiles.
-      for (let gx = 300; gx < GATE_X - 200; gx += 320) {
-        for (let gy = 200; gy < H - 150; gy += 300) {
+      for (let gx = 300; gx < this.gateX - 200; gx += 320) {
+        for (let gy = 200; gy < this.h - 150; gy += 300) {
           if (rng() < 0.75) put(gx + (rng() - 0.5) * 80, gy + (rng() - 0.5) * 80, 44, 44, 'pillar', 60);
         }
       }
@@ -525,37 +688,46 @@ export class Room {
     }
     this.obstacles = obstacles;
     this.rebuildSolids();
+    this.reach = null;
   }
 
   rebuildSolids() {
     this.solids = [...this.obstacles, ...this.wallRects];
     if (!this.gateOpen) this.solids.push(this.door);
     // Flow-field blocked cells.
-    this.blocked = new Uint8Array(GW * GH);
-    for (let gy = 0; gy < GH; gy++) {
-      for (let gx = 0; gx < GW; gx++) {
-        const cx = gx * CELL + CELL / 2, cy = gy * CELL + CELL / 2;
-        for (const s of this.solids) {
-          if (cx > s.x - 8 && cx < s.x + s.w + 8 && cy > s.y - 8 && cy < s.y + s.h + 8) {
-            this.blocked[gy * GW + gx] = 1;
-            break;
-          }
+    this.blocked = new Uint8Array(this.gw * this.gh);
+    for (const s of this.solids) {
+      // every cell whose centre is within 8 px of the box
+      const x0 = Math.max(0, Math.floor((s.x - 8) / CELL - 0.5) + 1), x1 = Math.min(this.gw - 1, Math.ceil((s.x + s.w + 8) / CELL - 0.5) - 1);
+      const y0 = Math.max(0, Math.floor((s.y - 8) / CELL - 0.5) + 1), y1 = Math.min(this.gh - 1, Math.ceil((s.y + s.h + 8) / CELL - 0.5) - 1);
+      for (let gy = y0; gy <= y1; gy++) this.blocked.fill(1, gy * this.gw + x0, gy * this.gw + x1 + 1);
+    }
+    // Stairs: standing where a pad lets you out is one step from standing on that pad.
+    this.links = new Map();
+    for (const q of this.portals) {
+      const out = Math.floor(q.ty / CELL) * this.gw + Math.floor(q.tx / CELL), from = [];
+      for (let y = Math.floor(q.y / CELL); y <= Math.floor((q.y + q.h) / CELL); y++) {
+        for (let x = Math.floor(q.x / CELL); x <= Math.floor((q.x + q.w) / CELL); x++) {
+          if (!this.blocked[y * this.gw + x] && pointInRect((x + 0.5) * CELL, (y + 0.5) * CELL, q)) from.push(y * this.gw + x);
         }
       }
+      this.links.set(out, from);
     }
   }
 
   freePoint(minFromSpawn, avoid = [], minApart = 0) {
     for (let t = 0; t < 400; t++) {
       const relax = t > 200 ? 0.5 : 1;
-      const x = 120 + this.rng() * (GATE_X - 300);
-      const y = 120 + this.rng() * (H - 240);
+      const x = 120 + this.rng() * (this.gateX - 300);
+      const y = 120 + this.rng() * (this.h - 240);
       if (dist2(x, y, this.spawn.x, this.spawn.y) < (minFromSpawn * relax) ** 2) continue;
       if (this.solids.some((s) => rectCircleDist2(s, x, y) < 40 * 40)) continue;
+      if (this.reach && this.reach[Math.floor(y / CELL) * this.gw + Math.floor(x / CELL)] === -1) continue;
+      if (this.portals.some((q) => dist2(x, y, q.x + 40, q.y + 36) < 130 * 130)) continue;
       if (avoid.some((a) => dist2(x, y, a.x, a.y) < (minApart * relax) ** 2)) continue;
       return { x: r1(x), y: r1(y) };
     }
-    return { x: r1(this.spawn.x + 300), y: r1(this.spawn.y) };
+    return this.mega ? { x: this.spawn.x + 40, y: this.spawn.y } : { x: r1(this.spawn.x + 300), y: r1(this.spawn.y) };
   }
 
   placeKeys() {
@@ -563,14 +735,20 @@ export class Room {
     this.keys = [];
     if (this.mode === 'race') {
       // One key, no owner: whoever finds it can open the gate.
-      const pos = this.freePoint(700, [], 0);
+      const pos = this.freePoint(1100, [], 0);
       const code = String(1000 + Math.floor(this.rng() * 9000));
       this.keys.push({ id: this.kid++, owner: null, color: '#ffd54f', code, x: pos.x, y: pos.y, carrier: null, entered: false });
       return;
     }
     const usedCodes = new Set();
     for (const p of this.players.values()) {
-      const pos = this.freePoint(550, this.keys, 450);
+      let pos = this.freePoint(800, this.keys, 600);
+      // Dead City: somewhere you have to travel to, but not the far end of the world
+      for (let t = 0; this.mega && t < 40; t++) {
+        const d = Math.hypot(pos.x - p.start.x, pos.y - p.start.y);
+        if (d > 900 && d < 3600) break;
+        pos = this.freePoint(0, this.keys, 600);
+      }
       let code;
       do code = String(1000 + Math.floor(this.rng() * 9000)); while (usedCodes.has(code));
       usedCodes.add(code);
@@ -578,11 +756,55 @@ export class Room {
     }
   }
 
+  // Each player's key card can turn up in a different way: lying in the open, packed in a
+  // loot crate, carried by a swarm zombie, or already inside the boss.
+  hideKeys() {
+    const boss = this.zombies.find((z) => z.boss && !z.big);
+    const crates = [...this.crates];
+    for (const key of this.keys) {
+      const r = Math.random();
+      if (r < 0.4) continue;                                  // out in the open
+      if (r < 0.65 && crates.length) {
+        // a crate at a fair distance from its owner
+        const s = (this.players.get(key.owner) || {}).start || this.spawn;
+        const fair = crates.filter((c) => { const d = dist2(c.x, c.y, s.x, s.y); return d > 500 * 500 && d < 3600 * 3600; });
+        const c = (fair.length ? fair : crates)[Math.floor(Math.random() * (fair.length || crates.length))];
+        crates.splice(crates.indexOf(c), 1);
+        key.hid = 'crate'; key.crate = c.id;
+      } else if (r < 0.85 || !boss) { key.hid = 'swarm'; key.kills = 0; }
+      else { key.hid = 'boss'; key.eaten = boss.id; boss.eaten.push(key.id); }
+    }
+  }
+
+  dropKey(key, x, y, how) {
+    const pos = { x, y };
+    for (const s of this.solids) pushOutRect(pos, 14, s);
+    key.hid = null; key.eaten = null;
+    key.x = r1(pos.x); key.y = r1(pos.y);
+    const o = this.players.get(key.owner);
+    this.fx.push({ k: 'drop', x: key.x, y: key.y });
+    this.fxMsg(`${o ? o.name + "'s" : 'THE'} key card ${how}!`);
+  }
+
+  // Anything that steps on a stair pad comes out on the other floor.
+  climb(e) {
+    for (const q of this.portals) {
+      if (!pointInRect(e.x, e.y, q)) continue;
+      e.x = q.tx + (Math.random() - 0.5) * 20; e.y = q.ty + (Math.random() - 0.5) * 20;
+      return true;
+    }
+    return false;
+  }
+
+  floorAt(y) { return this.mega && y > CITY.streetH ? 1 : 0; }
+
   spawnBoss() {
     const n = this.players.size;
     const def = BOSSES[(this.level - 1) % BOSSES.length];
     const round = Math.floor((this.level - 1) / BOSSES.length);
-    const pos = this.freePoint(900, [], 0);
+    let pos = this.freePoint(900, [], 0);
+    // nobody should start next to it
+    for (let t = 0; this.mega && t < 40 && [...this.players.values()].some((p) => dist2(p.x, p.y, pos.x, pos.y) < 900 * 900); t++) pos = this.freePoint(0, [], 0);
     const hp = (600 + 220 * n) * (1 + 0.3 * (this.level - 1));
     this.zombies.push({
       id: this.zid++, type: 'boss', boss: true,
@@ -592,6 +814,51 @@ export class Room {
       a: 0, aggro: true, swarm: false, wa: 0, wt: 0, eaten: [],
     });
     this.fxMsg(`${this.zombies.at(-1).name} is loose. It eats passcode keys!`);
+  }
+
+  spawnBig() {
+    const people = this.standing();
+    if (!people.length || this.zombies.some((z) => z.big)) return;
+    let pos = null;
+    for (let t = 0; t < 60 && !pos; t++) {
+      const p = people[Math.floor(Math.random() * people.length)];
+      const s = this.spotNear(p.x, p.y, 650, 1050, 30);
+      if (s && this.floorAt(s.y) === this.floorAt(p.y) && this.flow && this.flow[Math.floor(s.y / CELL) * this.gw + Math.floor(s.x / CELL)] !== -1) pos = s;
+    }
+    if (!pos) pos = this.freePoint(500, [], 0);
+    const nth = this.swarmN / BIG_EVERY, hp = (2200 + 850 * this.players.size) * (1 + 0.35 * (nth - 1));
+    this.zombies.push({
+      id: this.zid++, type: 'boss', boss: true, big: true, name: nth > 1 ? `The Colossus ${'I'.repeat(Math.min(nth, 3))}` : 'The Colossus', variant: 4,
+      // cr: it squeezes through doors as if it were smaller
+      x: pos.x, y: pos.y, r: BIG_R, cr: 24, hp, maxHp: hp, speed: 72, dmg: 32, cd: 0, atkCd: 3, aggroT: 0, state: 'idle', stT: 0, ta: 0,
+      a: 0, aggro: true, swarm: false, wa: 0, wt: 0, eaten: [],
+    });
+    // everyone without a shield dome gets one dropped close by
+    for (const p of this.players.values()) {
+      if (p.bot || p.dead || p.th.dome) continue;
+      const s = this.spotNear(p.x, p.y, 50, 160, 20) || p;
+      this.pickups.push({ id: this.kid++, kind: 'dome', x: r1(s.x), y: r1(s.y) });
+    }
+    this.fx.push({ k: 'enrage', x: r1(pos.x), y: r1(pos.y) });
+    this.fxMsg('THE COLOSSUS IS HERE! Throw a shield dome and its acid flies right back');
+  }
+
+  // Killing the Colossus pays: huge XP for the whole team and a pile of loot.
+  bigReward(z, killer) {
+    this.fx.push({ k: 'boom', x: r1(z.x), y: r1(z.y) });
+    this.noises.push({ x: z.x, y: z.y, r: 1100 });
+    for (const p of this.players.values()) if (!p.dead) this.addXp(p, p === killer ? BIG_XP * 1.3 : BIG_XP);
+    const top = CRATE_TIERS[2], n = this.humans().length;
+    const drops = ['crate', 'crate', 'crate', top[Math.floor(Math.random() * 3)], top[Math.floor(Math.random() * 3)], 'ammo', 'ammo', 'med', 'med', 'armor', 'battery', 'dome', 'frag', 'fire', 'over'];
+    for (let i = 1; i < n; i++) drops.push('crate');
+    drops.forEach((kind, i) => {
+      const a = (i / drops.length) * Math.PI * 2, s = this.spotNear(z.x, z.y, 30, 170, 22);
+      const pos = s || { x: z.x + Math.cos(a) * 60, y: z.y + Math.sin(a) * 60 };
+      if (!s) for (const o of this.solids) pushOutRect(pos, 16, o);
+      if (kind === 'crate') this.crates.push({ id: this.kid++, x: r1(pos.x), y: r1(pos.y), prog: 0 });
+      else this.pickups.push({ id: this.kid++, kind, x: r1(pos.x), y: r1(pos.y) });
+    });
+    this.fxMsg(`${z.name.toUpperCase()} IS DEAD! +${BIG_XP} XP for everyone, and look at that loot!`);
   }
 
   bossEat(boss, key, from) {
@@ -623,7 +890,7 @@ export class Room {
       const a = Math.random() * Math.PI * 2;
       const d = minD + Math.random() * (maxD - minD);
       const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
-      if (px < r || py < r || px > GATE_X - r || py > H - r) continue;
+      if (px < r || py < r || px > this.gateX - r || py > this.h - r) continue;
       if (this.solids.some((s) => rectCircleDist2(s, px, py) < (r + 4) ** 2)) continue;
       return { x: px, y: py };
     }
@@ -656,8 +923,8 @@ export class Room {
     if (z.state === 'charge') {
       z.stT -= DT;
       const nx = z.x + Math.cos(z.ta) * 560 * DT, ny = z.y + Math.sin(z.ta) * 560 * DT;
-      const blocked = nx < z.r || ny < z.r || nx > W - z.r || ny > H - z.r ||
-        this.solids.some((s) => rectCircleDist2(s, nx, ny) < z.r * z.r);
+      const blocked = nx < z.r || ny < z.r || nx > this.w - z.r || ny > this.h - z.r ||
+        this.solids.some((s) => rectCircleDist2(s, nx, ny) < (z.cr || z.r) ** 2);
       if (blocked) {
         // Smashed into a wall: stunned and wide open for a moment.
         z.state = 'stun'; z.stT = 1.4;
@@ -671,10 +938,40 @@ export class Room {
         z.hitSet.add(p.id);
         // thrown to the side of the charge
         const side = Math.sign((p.x - z.x) * -Math.sin(z.ta) + (p.y - z.y) * Math.cos(z.ta)) || 1;
-        p.x += -Math.sin(z.ta) * side * 70 + Math.cos(z.ta) * 30;
-        p.y += Math.cos(z.ta) * side * 70 + Math.sin(z.ta) * 30;
+        this.shove(p, -Math.sin(z.ta) * side * 70 + Math.cos(z.ta) * 30, Math.cos(z.ta) * side * 70 + Math.sin(z.ta) * 30);
         this.fx.push({ k: 'hurt', id: p.id, x: r1(p.x), y: r1(p.y) });
         this.hurt(p, 30);
+      }
+      if (z.stT <= 0) { z.state = 'idle'; z.atkCd = this.bossCooldown(z); }
+      return;
+    }
+    if (z.state === 'reel') {
+      // stands still hauling the chain in
+      const v = this.players.get(z.reel);
+      if (v && v.hook && v.hook.by === z.id && (z.stT -= DT) > 0) { z.a = Math.atan2(v.y - z.y, v.x - z.x); return; }
+      z.state = 'idle';
+    }
+    if (z.variant === 3 && !z.totems && tDist < 700) this.plantTotems(z);
+    if (z.variant === 0 && z.aggroT > -2 && tDist < 800 && (z.dripT = (z.dripT || 0) - DT) <= 0) {
+      // the Gorger drips acid wherever it walks, and the puddles spread
+      z.dripT = z.enraged ? 0.9 : 1.4;
+      if (this.hazards.length < 24) this.hazards.push({ kind: 'acid', x: z.x, y: z.y, r: 24, grow: 5, maxR: 78, life: 15, max: 15, dps: 12 });
+    }
+    if (z.state === 'spray') {
+      // a hose of acid that slowly follows its target: dodge it, or throw it back with a shield
+      z.stT -= DT;
+      if (target) {
+        let da = Math.atan2(target.y - z.y, target.x - z.x) - z.ta;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        z.ta += clamp(da, -1.1 * DT, 1.1 * DT);
+      }
+      z.a = z.ta;
+      z.acc += DT * (z.enraged ? 24 : 17);
+      while (z.acc >= 1) {
+        z.acc--;
+        const a = z.ta + (Math.random() - 0.5) * 0.3, v = 400 + Math.random() * 90;
+        this.bossShots.push({ kind: 'spray', x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.7, dmg: 4, r: 8 });
       }
       if (z.stT <= 0) { z.state = 'idle'; z.atkCd = this.bossCooldown(z); }
       return;
@@ -682,7 +979,7 @@ export class Room {
     if (z.state === 'windup') {
       z.stT -= DT;
       // Aimed attacks track the target until just before they fire.
-      if (target && z.stT > 0.25 && ['spit', 'charge', 'hook', 'belch', 'sweep'].includes(z.atk)) {
+      if (target && z.stT > 0.25 && ['spray', 'spit', 'charge', 'hook', 'belch', 'sweep'].includes(z.atk)) {
         z.ta = Math.atan2(target.y - z.y, target.x - z.x);
         z.a = z.ta;
       }
@@ -691,7 +988,7 @@ export class Room {
     }
 
     // --- movement: hunt keys, or chase players ---
-    const groundKeys = this.keys.filter((k) => !k.entered && !k.eaten && k.carrier === null);
+    const groundKeys = z.big ? [] : this.keys.filter((k) => !k.entered && !k.eaten && !k.hid && k.carrier === null);
     let goal = null;
     if (groundKeys.length && z.aggroT <= 0 && !(target && tDist < 300)) {
       let kb = Infinity;
@@ -704,6 +1001,12 @@ export class Room {
     if (goal) {
       const l = Math.hypot(goal.x - z.x, goal.y - z.y) || 1;
       dirX = (goal.x - z.x) / l; dirY = (goal.y - z.y) / l;
+      if (this.mega && l > 60) {
+        // the city is full of walls, so walk a real route to the key
+        if (z.pathKey !== goal.id || (z.pathT -= DT) <= 0) { z.path = buildField(this, goal.x, goal.y); z.pathKey = goal.id; z.pathT = 4; }
+        const s = stepDir(this, z.path, z, goal);
+        dirX = s.x; dirY = s.y;
+      }
       if (l < z.r + 12) this.bossEat(z, goal, null);
     } else if (target) {
       const f = this.flowDir(z, target);
@@ -713,6 +1016,7 @@ export class Room {
     z.x += dirX * z.speed * DT;
     z.y += dirY * z.speed * DT;
     if (dirX || dirY) z.a = Math.atan2(dirY, dirX);
+    this.climb(z);
 
     // --- bite: hurts, and swallows a key if the victim is carrying one ---
     if (target && z.cd <= 0) {
@@ -721,7 +1025,7 @@ export class Room {
         z.cd = 1.1;
         this.fx.push({ k: 'hurt', id: target.id, x: r1(target.x), y: r1(target.y) });
         const carried = this.keys.find((k) => k.carrier === target.id && !k.entered);
-        if (carried) this.bossEat(z, carried, target);
+        if (carried && !z.big) this.bossEat(z, carried, target);
         this.hurt(target, z.dmg);
       }
     }
@@ -750,6 +1054,10 @@ export class Room {
     z.state = 'idle';
     z.atkCd = this.bossCooldown(z);
     switch (z.atk) {
+      case 'spray':
+        z.state = 'spray'; z.stT = 2.6; z.acc = 0; z.atkCd = 0;
+        this.fx.push({ k: 'spit', x: r1(z.x), y: r1(z.y) });
+        break;
       case 'spit': {
         // Lobs globs of bile that splash into acid pools.
         const n = z.enraged ? 5 : 3;
@@ -766,9 +1074,9 @@ export class Room {
         this.fx.push({ k: 'slam', x: r1(z.x), y: r1(z.y) });
         for (const p of standing) {
           const d = Math.hypot(p.x - z.x, p.y - z.y);
-          if (d >= BOSS_SLAM_R) continue;
+          if (d >= (z.big ? BOSS_SLAM_R * 1.9 : BOSS_SLAM_R)) continue;
           const ux = (p.x - z.x) / (d || 1), uy = (p.y - z.y) / (d || 1);
-          p.x += ux * 55; p.y += uy * 55;
+          this.shove(p, ux * 55, uy * 55);
           this.hurt(p, BOSS_SLAM_DMG);
         }
         break;
@@ -818,7 +1126,7 @@ export class Room {
           while (da < -Math.PI) da += Math.PI * 2;
           if (Math.abs(da) > 1.1) continue;
           const ux = (p.x - z.x) / (d || 1), uy = (p.y - z.y) / (d || 1);
-          p.x += ux * 50; p.y += uy * 50;
+          this.shove(p, ux * 50, uy * 50);
           this.fx.push({ k: 'hurt', id: p.id, x: r1(p.x), y: r1(p.y) });
           this.hurt(p, 24);
         }
@@ -874,10 +1182,33 @@ export class Room {
       const px = s.x, py = s.y;
       s.x += s.vx * DT; s.y += s.vy * DT;
       s.life -= DT;
-      const out = s.x < 0 || s.y < 0 || s.x > W || s.y > H;
+      const out = s.x < 0 || s.y < 0 || s.x > this.w || s.y > this.h;
       if (out || this.solids.some((r) => pointInRect(s.x, s.y, r))) {
         s.dead = true;
-        if (s.kind === 'bile') pool(px, py);
+        if (!s.by && (s.kind === 'bile' || (s.kind === 'spray' && Math.random() < 0.12))) pool(px, py);
+        continue;
+      }
+      if (s.by) {
+        // bounced off a dome: now it hurts whatever sent it
+        const z = this.zombies.find((q) => q.hp > 0 && segCircle(px, py, s.x, s.y, q.x, q.y, q.r + s.r));
+        if (z) {
+          s.dead = true;
+          z.hp -= DEFLECT_DMG[s.kind] || 45;
+          z.aggro = true;
+          this.fx.push({ k: 'hit', x: r1(z.x), y: r1(z.y), a: +Math.atan2(s.vy, s.vx).toFixed(2) });
+          if (z.hp <= 0) this.killZombie(z, s.by);
+        } else if (s.life <= 0) s.dead = true;
+        continue;
+      }
+      const dome = this.domeAt(s.x, s.y);
+      if (dome) {
+        // bounces off the dome, straight back at a boss if one is around
+        dome.hp -= s.kind === 'spray' ? 0.7 : 4;
+        if (s.kind === 'hook') { s.dead = true; this.fx.push({ k: 'block', x: r1(s.x), y: r1(s.y) }); continue; }
+        const z = this.zombies.find((q) => q.boss && q.hp > 0 && dist2(q.x, q.y, s.x, s.y) < 900 * 900);
+        const sp = Math.hypot(s.vx, s.vy) * 1.3, a = (z ? Math.atan2(z.y - s.y, z.x - s.x) : Math.atan2(s.y - dome.y, s.x - dome.x)) + (Math.random() - 0.5) * 0.15;
+        s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp; s.by = dome.owner; s.life = 1.6;
+        this.fx.push({ k: 'deflect', x: r1(s.x), y: r1(s.y) });
         continue;
       }
       for (const p of standing) {
@@ -888,28 +1219,32 @@ export class Room {
         if (s.kind === 'hook') {
           const boss = this.zombies.find((z) => z.id === s.owner && z.hp > 0);
           if (boss) {
-            const d = Math.hypot(p.x - boss.x, p.y - boss.y) || 1;
-            p.x = boss.x + ((p.x - boss.x) / d) * (boss.r + PLAYER_R + 8);
-            p.y = boss.y + ((p.y - boss.y) / d) * (boss.r + PLAYER_R + 8);
-            boss.cd = 0.25; // bites right after the pull
-            this.fx.push({ k: 'pulled', id: p.id, x: r1(p.x), y: r1(p.y) });
+            p.hook = { by: boss.id, hp: 100, t: 4 };
+            boss.state = 'reel'; boss.stT = 4; boss.reel = p.id;
+            this.fx.push({ k: 'hooked', id: p.id, x: r1(p.x), y: r1(p.y) });
           }
         }
         this.hurt(p, s.dmg);
         break;
       }
-      if (!s.dead && s.life <= 0) {
+      if (!s.dead && !s.by && s.life <= 0) {
         s.dead = true;
         if (s.kind === 'bile') pool(s.x, s.y);
       }
     }
     this.bossShots = this.bossShots.filter((s) => !s.dead);
+    this.zombies = this.zombies.filter((z) => z.hp > 0);
 
     // Acid pools and gas clouds hurt anyone standing in them (armor still helps).
     for (const h of this.hazards) {
       h.life -= DT;
+      if (h.grow && h.r < h.maxR) h.r = Math.min(h.maxR, h.r + h.grow * DT);
+      if (h.kind === 'fire') {   // Molotov: only burns the dead
+        for (const z of this.zombies) if (z.hp > 0 && dist2(z.x, z.y, h.x, h.y) < (h.r + z.r) ** 2) { z.burn = BURN_TIME; z.burnOwner = h.owner; z.aggro = true; if (z.boss) z.aggroT = 6; }
+        continue;
+      }
       for (const p of standing) {
-        if (p.downed || dist2(p.x, p.y, h.x, h.y) > h.r * h.r) continue;
+        if (p.downed || dist2(p.x, p.y, h.x, h.y) > h.r * h.r || this.domeAt(p.x, p.y)) continue;
         this.hurt(p, h.dps * DT);
         p.hzT = (p.hzT || 0) - DT;
         if (p.hzT <= 0) { p.hzT = 0.6; this.fx.push({ k: 'hurt', id: p.id, x: r1(p.x), y: r1(p.y) }); }
@@ -918,30 +1253,182 @@ export class Room {
     this.hazards = this.hazards.filter((h) => h.life > 0);
   }
 
+  // The fuse box: bolted to a wall somewhere, sparking. It needs a fuse, with two or more
+  // people also a car battery, and then someone has to stand there and repair it.
+  placeSwitch() {
+    const old = this.power;
+    const people = [...this.players.values()];
+    const ok = (x, y) => {
+      if (this.reach && this.reach[Math.floor((y + 20) / CELL) * this.gw + Math.floor(x / CELL)] === -1) return false;
+      if (old && dist2(x, y, old.x, old.y) < 1200 * 1200) return false;
+      if (!this.mega) return dist2(x, y, this.spawn.x, this.spawn.y) > 500 * 500;
+      return people.some((p) => { const d = dist2(p.x, p.y, x, y); return d > 600 * 600 && d < 2600 * 2600; });
+    };
+    let pos = null;
+    const walls = this.obstacles.filter((o) => o.w >= 90 && ['building', 'ward', 'train', 'bwall', 'crate', 'log', 'rock', 'tree'].includes(o.kind) && o.s !== 'bars');
+    for (let t = 0; t < 300 && !pos && walls.length; t++) {
+      const o = walls[Math.floor(Math.random() * walls.length)];
+      const x = r1(o.x + 30 + Math.random() * (o.w - 60)), y = o.y + o.h + 14;
+      if (x > this.gateX - 200 || y > this.h - 60) continue;
+      if (this.solids.some((q) => q !== o && rectCircleDist2(q, x, y + 22) < 34 * 34)) continue;
+      if ([...this.crates, ...this.keys, this.keypad].some((c) => dist2(c.x, c.y, x, y) < 150 * 150)) continue;
+      if (ok(x, y)) pos = { x, y };
+    }
+    if (!pos) pos = this.freePoint(500, [...this.crates, ...this.keys, this.keypad], 200);
+    this.power = { x: pos.x, y: pos.y, t: 0, prog: 0, fuse: 1, batt: this.humans().length > 1 ? 1 : 0, src: null };
+  }
+
+  // Hide the parts the fuse box needs.
+  placeParts() {
+    const s = this.power, people = [...this.players.values()];
+    this.pickups = this.pickups.filter((k) => k.kind !== 'fuse' && k.kind !== 'carbatt');
+    for (const p of people) p.parts = [];
+    const near = (q) => !this.mega || people.some((p) => dist2(p.x, p.y, q.x, q.y) < 2600 * 2600);
+    const spot = () => { let q = this.freePoint(300, [], 0); for (let i = 0; i < 60 && !near(q); i++) q = this.freePoint(0, [], 0); return q; };
+    const boss = this.zombies.find((z) => z.boss && !z.big && z.hp > 0);
+    const crates = this.crates.filter(near);
+    const r = Math.random();
+    if (r < 0.3 && crates.length) { s.src = 'crate'; s.crate = crates[Math.floor(Math.random() * crates.length)].id; }
+    else if (r < 0.55) { s.src = 'swarm'; s.kills = 0; }
+    else if (r < 0.65 && boss) s.src = 'boss';
+    else { const q = spot(); this.pickups.push({ id: this.kid++, kind: 'fuse', x: q.x, y: q.y }); }
+    if (s.batt) {
+      // car batteries lie beside cars, where there are any
+      let q = null;
+      const cars = this.obstacles.filter((o) => o.kind === 'car' && near(o));
+      for (let i = 0; i < 40 && !q && cars.length; i++) {
+        const c = cars[Math.floor(Math.random() * cars.length)];
+        const x = c.x + c.w + 26, y = r1(c.y + c.h / 2);
+        if (!this.solids.some((o) => rectCircleDist2(o, x, y) < 22 * 22) && !(this.reach && this.reach[Math.floor(y / CELL) * this.gw + Math.floor(x / CELL)] === -1)) q = { x, y };
+      }
+      if (!q) q = spot();
+      this.pickups.push({ id: this.kid++, kind: 'carbatt', x: q.x, y: q.y });
+    }
+  }
+
+  dropFuse(x, y, how) {
+    const pos = { x, y };
+    for (const o of this.solids) pushOutRect(pos, 14, o);
+    this.power.src = null;
+    this.pickups.push({ id: this.kid++, kind: 'fuse', x: r1(pos.x), y: r1(pos.y) });
+    this.fxMsg(`A FUSE ${how}! It fits the fuse box`);
+  }
+
+  // Someone went down or left: whatever parts they carried fall to the floor.
+  dropParts(p) {
+    for (const kind of p.parts || []) this.pickups.push({ id: this.kid++, kind, x: r1(p.x + (Math.random() - 0.5) * 40), y: r1(p.y + (Math.random() - 0.5) * 40) });
+    p.parts = [];
+  }
+
+  updatePower() {
+    const s = this.power;
+    if (s.t > 0) {
+      s.t -= DT;
+      if (s.t <= 0) {
+        this.placeSwitch();
+        this.placeParts();
+        this.fx.push({ k: 'power', on: 0 });
+        this.fxMsg('THE POWER IS OUT! Another fuse box is sparking somewhere else');
+      }
+      return;
+    }
+    const at = this.standing().filter((q) => q.input.interact && dist2(q.x, q.y, s.x, s.y) < 60 * 60);
+    for (const p of at) {
+      for (const [part, need, name] of [['fuse', 'fuse', 'fuse'], ['carbatt', 'batt', 'car battery']]) {
+        if (!s[need] || !p.parts.includes(part)) continue;
+        s[need] = 0;
+        p.parts = p.parts.filter((k) => k !== part);
+        this.fx.push({ k: 'beep', x: s.x, y: s.y });
+        this.fxMsg(`${p.name} fitted the ${name}${s.fuse ? '. It still needs a fuse' : s.batt ? '. It still needs a car battery' : '. Now hold E to repair it'}`);
+      }
+    }
+    if (s.fuse || s.batt || !at.length) { s.prog = Math.max(0, s.prog - DT / REPAIR_TIME); return; }
+    s.prog += (DT * at.length) / REPAIR_TIME;   // teammates helping makes it faster
+    if (s.prog < 1) return;
+    s.t = POWER_TIME; s.prog = 0;
+    this.fx.push({ k: 'power', on: 1, x: s.x, y: s.y });
+    this.fxMsg(`${at[0].name} FIXED THE POWER! ${POWER_TIME} seconds of light`);
+  }
+
+  // A grenade goes off: full damage in the middle, less toward the edge.
+  explode(b) {
+    this.fx.push({ k: 'blast', x: r1(b.x), y: r1(b.y) });
+    this.noises.push({ x: b.x, y: b.y, r: 900 });
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const d = Math.hypot(z.x - b.x, z.y - b.y);
+      if (d > BLAST_R + z.r) continue;
+      z.hp -= b.blast * (b.dmg / WEAPONS.launcher.dmg) * (1 - 0.6 * Math.min(1, d / BLAST_R));
+      z.aggro = true;
+      if (z.boss) z.aggroT = 6;
+      else if (d > 1) { z.x += ((z.x - b.x) / d) * 18; z.y += ((z.y - b.y) / d) * 18; }
+      if (z.hp <= 0) this.killZombie(z, b.owner);
+    }
+  }
+
+  // Lightning jumps from zombie to zombie, a little weaker each time.
+  chainFrom(z, b) {
+    const pts = [r1(z.x), r1(z.y)];
+    let at = z, dmg = b.dmg;
+    for (let i = 0; i < b.chain; i++) {
+      let next = null, best = CHAIN_R * CHAIN_R;
+      for (const o of this.zombies) {
+        if (o.hp <= 0 || b.hit.has(o.id)) continue;
+        const d = dist2(at.x, at.y, o.x, o.y);
+        if (d < best && lineClear(this, at.x, at.y, o.x, o.y)) { best = d; next = o; }
+      }
+      if (!next) break;
+      b.hit.add(next.id);
+      dmg *= 0.75;
+      next.hp -= dmg;
+      next.aggro = true;
+      if (next.boss) next.aggroT = 6;
+      pts.push(r1(next.x), r1(next.y));
+      if (next.hp <= 0) this.killZombie(next, b.owner);
+      at = next;
+    }
+    this.fx.push({ k: 'arc', pts });
+  }
+
   placePickups() {
     const n = this.players.size;
     const kinds = [];
-    const weaponCount = 2 + Math.ceil(n / 2);
-    const types = ['smg', 'shotgun', 'rifle'];
-    for (let i = 0; i < weaponCount; i++) kinds.push(types[Math.floor(this.rng() * types.length)]);
-    for (let i = 0; i < 2 + Math.ceil(n / 2); i++) kinds.push('med');
-    for (let i = 0; i < 2 + n; i++) kinds.push('ammo');
-    for (let i = 0; i < 1 + Math.floor(n / 2); i++) kinds.push('armor');
-    for (let i = 0; i < 1 + Math.floor(n / 3); i++) kinds.push('beam');
-    for (let i = 0; i < 2 + Math.ceil(n / 2); i++) kinds.push('battery');   // wide-beam flashlight perk
+    const more = this.mega ? 2.5 : 1;   // the Dead City needs a lot more lying around
+    const weaponCount = Math.round((4 + Math.ceil(n / 2)) * more);
+    const types = [...FLOOR_WEAPONS];
+    for (let i = 0; i < weaponCount; i++) kinds.push(types.length ? types.splice(Math.floor(this.rng() * types.length), 1)[0] : FLOOR_WEAPONS[Math.floor(this.rng() * FLOOR_WEAPONS.length)]);
+    for (let i = 0; i < (3 + Math.ceil(n / 2)) * more; i++) kinds.push('med');
+    for (let i = 0; i < (4 + n) * more; i++) kinds.push('ammo');
+    for (let i = 0; i < (2 + Math.floor(n / 2)) * more; i++) kinds.push('armor');
+    for (let i = 0; i < (1 + Math.floor(n / 3)) * more; i++) kinds.push('beam', 'frag', 'fire');
+    for (let i = 0; i < (3 + Math.ceil(n / 2)) * more; i++) kinds.push('battery');   // wide-beam flashlight perk
     for (const kind of kinds) {
       const pos = this.freePoint(250, [...this.pickups, ...this.keys], 120);
       this.pickups.push({ id: this.kid++, kind, x: pos.x, y: pos.y });
     }
-    // Loot crates: hold E to open, each gives the opener an upgrade.
+    this.placeTotems();
+    // Some rooms always have something worth going in for, like the police armory.
+    for (const [what, r] of this.cityLoot) {
+      for (let t = 0; t < 60; t++) {
+        const x = r1(r.x + 40 + this.rng() * (r.w - 80)), y = r1(r.y + 40 + this.rng() * (r.h - 80));
+        if (this.solids.some((s) => rectCircleDist2(s, x, y) < 30 * 30) || this.reach[Math.floor(y / CELL) * this.gw + Math.floor(x / CELL)] === -1) continue;
+        this.pickups.push({ id: this.kid++, kind: what === 'gun' ? FLOOR_WEAPONS[Math.floor(this.rng() * FLOOR_WEAPONS.length)] : what, x, y });
+        break;
+      }
+    }
+    // Loot crates: hold E to open, then choose what to take.
     this.crates = [];
-    for (let i = 0; i < 3 + n; i++) {
+    for (let i = 0; i < (6 + n) * more; i++) {
       const pos = this.freePoint(350, [...this.pickups, ...this.keys, ...this.crates], 200);
       this.crates.push({ id: this.kid++, x: pos.x, y: pos.y, prog: 0 });
     }
   }
 
   updateCrates() {
+    for (const p of this.players.values()) {
+      // too slow to choose: keep your gun and take the safe option
+      if (p.loot && (p.loot.t -= DT) <= 0) this.takeLoot(p, p.loot.safe);
+    }
     for (const p of this.standing()) {
       const nearDowned = [...this.players.values()].some(
         (d) => d.downed && dist2(p.x, p.y, d.x, d.y) < 60 * 60);
@@ -956,7 +1443,10 @@ export class Room {
         p.openT = 0; p.openId = null;
         this.fx.push({ k: 'crate', x: crate.x, y: crate.y, id: p.id });
         this.noises.push({ x: crate.x, y: crate.y, r: 220 });
-        this.fxMsg(`${p.name} found: ${this.rollLoot(p)}`);
+        p.opened++;
+        if (this.power.src === 'crate' && this.power.crate === crate.id) this.dropFuse(crate.x - 30, crate.y + 30, 'was in that crate');
+        for (const k of this.keys) if (k.hid === 'crate' && k.crate === crate.id) this.dropKey(k, crate.x, crate.y + 30, 'was in that crate');
+        this.offerLoot(p);
       }
     }
     for (const c of this.crates) {
@@ -964,63 +1454,376 @@ export class Room {
     }
   }
 
-  rollLoot(p) {
-    const options = [];
-    for (const k of ['dmg', 'rate', 'mag']) if (p.up[k] < MAX_UPGRADE) options.push(k, k);
-    if (p.armorTier < ARMOR_TIERS.length - 1) options.push('armorTier', 'armorTier');
-    options.push('armorFill', 'weapon', 'flamer', 'dual', 'beam', 'battery');
-    // Rare (~4%): a map of the whole level with every item and key on it. Once per player per level.
-    if (p.mapLevel !== this.level && Math.random() < 0.5) options.push('map');
-    const pick = options[Math.floor(Math.random() * options.length)];
-    if (pick === 'dual') {
-      const t = Math.random() < 0.55 ? 'dualp' : 'dualsmg';
-      p.special = { type: t, ammo: weaponStats(p, t).ammo };
-      p.weapon = t;
-      return t === 'dualp' ? 'DUAL PISTOLS! Guns in both hands' : 'DUAL SMGs! Spray with both hands';
+  // ----- weapons you carry: slot 0 is the pistol, up to 4 more after it -----
+  holdGun(p, i) {
+    if (i === 0) p.weapon = 'pistol';
+    else if (p.guns[i - 1]) { p.special = p.guns[i - 1]; p.weapon = p.special.type; }
+  }
+
+  giveGun(p, type) {
+    const ammo = weaponStats(p, type).ammo;
+    let g = p.guns.find((q) => q.type === type);
+    if (g) g.ammo = ammo;
+    else {
+      g = { type, ammo };
+      // hands full: it replaces the gun you're using
+      if (p.guns.length < 4) p.guns.push(g); else p.guns[Math.max(0, p.guns.indexOf(p.special))] = g;
     }
-    if (pick === 'battery') {
-      p.battery = 100;
-      return 'FRESH BATTERY! Flashlight fully charged';
+    p.special = g; p.weapon = type;
+  }
+
+  // Out of ammo: drop it and grab the next one.
+  dropGun(p) {
+    p.guns = p.guns.filter((g) => g !== p.special);
+    p.special = p.guns.at(-1) || null;
+    p.weapon = p.special ? p.special.type : 'pistol';
+  }
+
+  // What a crate offers: two guns, something for the gun you have, and survival gear.
+  offerLoot(p) {
+    if (p.loot) this.takeLoot(p, p.loot.safe);   // opened another one before choosing
+    const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
+    const tier = Math.min(CRATE_TIERS.length, this.level + Math.floor(p.opened / 3));
+    const label = (g) => CRATE_LABEL[g] || g.toUpperCase();
+    const have = p.special ? p.special.type : null;
+    const opts = [], guns = [];
+    for (let tries = 0; guns.length < 2; tries++) {
+      // mostly your current tier, sometimes something from below it
+      const g = pickOne(CRATE_TIERS[Math.random() < 0.65 ? tier - 1 : Math.floor(Math.random() * tier)]);
+      if (!guns.includes(g) && (tries > 30 || !p.guns.some((q) => q.type === g))) guns.push(g);
     }
-    if (pick === 'beam') {
-      p.beamT = WIDE_BEAM_TIME;
-      return `WIDE BEAM! Your flashlight lights up a lot more for ${WIDE_BEAM_TIME}s`;
-    }
-    if (pick === 'map') {
-      p.mapLevel = this.level;
-      this.fx.push({ k: 'reveal', id: p.id });
-      return 'A MAP! Your minimap now shows the whole level, every item and every key';
-    }
-    if (pick === 'flamer') {
-      p.special = { type: 'flamer', ammo: weaponStats(p, 'flamer').ammo };
-      p.weapon = 'flamer';
-      return 'FLAMETHROWER! Burn them all';
-    }
-    if (pick === 'armorTier') {
-      p.armorTier++;
+    for (const g of guns) opts.push({ id: 'gun:' + g, name: label(g), desc: GUN_INFO[g] });
+    const ups = ['dmg', 'rate', 'mag'].filter((k) => p.up[k] < MAX_UPGRADE);
+    const up = ups.length ? pickOne(ups) : null;
+    const onto = have ? p.guns.length > 1 ? 'Full ammo for all your guns' : `Full ammo for your ${label(have)}` : 'Works on every gun you use';
+    opts.push(up ? { id: 'up:' + up, name: `${UPGRADE_NAMES[up].toUpperCase()} +1`, desc: have ? `${onto}, plus the upgrade` : onto }
+      : { id: 'ammo', name: 'AMMO CRATE', desc: onto });
+    const gear = ['armor', 'armor', 'beam'];
+    for (const k in THROW_MAX) if (p.th[k] < THROW_MAX[k]) gear.push(k, k);
+    for (const k in LAMP_MAX) if (p.lamp[k] < LAMP_MAX[k]) gear.push('lamp:' + k, 'lamp:' + k);
+    if (p.battery < 70) gear.push('battery', 'battery');
+    if (p.mapLevel !== this.level && Math.random() < 0.3) gear.push('map');
+    if (p.hp < 60) gear.push('heal', 'heal', 'heal');
+    const g = pickOne(gear);
+    const next = Math.min(p.armorTier + 1, ARMOR_TIERS.length - 1);
+    opts.push({
+      armor: { id: 'armor', name: p.armorTier >= ARMOR_TIERS.length - 1 ? 'ARMOR REFILL' : `ARMOR TIER ${next}`, desc: `${ARMOR_TIERS[next]} armor` },
+      beam: { id: 'beam', name: 'WIDE BEAM', desc: `Wider flashlight for ${WIDE_BEAM_TIME}s` },
+      battery: { id: 'battery', name: 'FRESH BATTERY', desc: 'Flashlight fully charged' },
+      map: { id: 'map', name: 'MAP', desc: 'Shows the whole level and every item' },
+      heal: { id: 'heal', name: 'MED KIT', desc: 'Back to full health' },
+      dome: { id: 'throw:dome', name: 'SHIELD DOME', desc: 'Throw it: covers everyone near and bounces shots back' },
+      frag: { id: 'throw:frag', name: '2 GRENADES', desc: 'Throw them for a big blast' },
+      fire: { id: 'throw:fire', name: '2 MOLOTOVS', desc: 'Throw them to set the ground on fire' },
+      'lamp:long': { id: 'lamp:long', name: 'LONG-RANGE LIGHT', desc: 'Your flashlight reaches farther, for good' },
+      'lamp:wide': { id: 'lamp:wide', name: 'WIDE LENS', desc: 'A wider flashlight beam, for good' },
+      'lamp:rear': { id: 'lamp:rear', name: 'REAR LIGHT', desc: 'A second flashlight on your back' },
+      'lamp:bar': { id: 'lamp:bar', name: 'CHEST LIGHT BAR', desc: 'Lights up all around you' },
+    }[g]);
+    p.loot = { opts, t: LOOT_TIME, safe: 2 };
+    if (p.bot) this.takeLoot(p, !have ? Math.floor(Math.random() * 2) : p.hp < 60 && opts[3].id === 'heal' ? 3 : 2);
+    else send(p.ws, { t: 'loot', opts, time: LOOT_TIME });
+  }
+
+  takeLoot(p, i) {
+    const o = p.loot.opts[i];
+    p.loot = null;
+    const [what, arg] = o.id.split(':');
+    if (what === 'gun') this.giveGun(p, arg);
+    else if (what === 'up' || what === 'ammo') {
+      if (arg) p.up[arg]++;
+      for (const g of p.guns) g.ammo = weaponStats(p, g.type).ammo;
+    } else if (what === 'armor') {
+      p.armorTier = Math.min(p.armorTier + 1, ARMOR_TIERS.length - 1);
       p.armor = ARMOR_TIERS[p.armorTier];
-      return `Armor tier ${p.armorTier} (${ARMOR_TIERS[p.armorTier]} armor)`;
+    } else if (what === 'beam') p.beamT = WIDE_BEAM_TIME;
+    else if (what === 'battery') p.battery = 100;
+    else if (what === 'throw') this.giveThrow(p, arg, arg === 'dome' ? 1 : 2);
+    else if (what === 'lamp') p.lamp[arg]++;
+    else if (what === 'perk') p.perks[arg] = pk(p, arg) + 1;
+    else if (what === 'heal') { if (!p.downed && !p.dead) p.hp = 100; }
+    else if (what === 'map') { p.mapLevel = this.level; this.fx.push({ k: 'reveal', id: p.id }); }
+    send(p.ws, { t: 'lootDone', i });
+    this.fxMsg(`${p.name} took: ${o.name}`);
+  }
+
+  // ----- throwables: shield dome, grenade, Molotov -----
+  throwItem(p, m) {
+    if (p.downed || p.dead || p.escaped || p.hook || this.time < (p.thT || 0)) return;
+    const kind = p.thSel;
+    if (!p.th[kind]) return;
+    p.th[kind]--; p.thT = this.time + 0.5;
+    if (!p.th[kind]) this.nextThrow(p);
+    const a = Number.isFinite(m.a) ? m.a : p.aim, d = clamp(Number(m.d) || 0, 0, 520), T = 0.3 + d / 750;
+    this.thrown.push({ kind, x: p.x, y: p.y, vx: (Math.cos(a) * d) / T, vy: (Math.sin(a) * d) / T, t: 0, T, wait: kind === 'frag' ? 0.45 : 0, owner: p.id });
+    this.fx.push({ k: 'throw', id: p.id, x: r1(p.x), y: r1(p.y) });
+  }
+
+  nextThrow(p) {
+    const all = Object.keys(THROW_MAX), at = all.indexOf(p.thSel);
+    for (let i = 1; i <= all.length; i++) { const k = all[(at + i) % all.length]; if (p.th[k]) { p.thSel = k; return; } }
+  }
+
+  giveThrow(p, kind, n = 1) {
+    if (p.th[kind] >= THROW_MAX[kind]) return false;
+    p.th[kind] = Math.min(THROW_MAX[kind], p.th[kind] + n);
+    if (!p.th[p.thSel]) p.thSel = kind;
+    return true;
+  }
+
+  updateThrown() {
+    for (const o of this.thrown) {
+      if (o.t < o.T) {
+        o.t += DT;
+        const nx = o.x + o.vx * DT, ny = o.y + o.vy * DT;
+        // it drops at the foot of a wall
+        if (nx < 8 || ny < 8 || nx > this.w - 8 || ny > this.h - 8 || this.solids.some((s) => rectCircleDist2(s, nx, ny) < 36)) o.t = o.T;
+        else { o.x = nx; o.y = ny; }
+        continue;
+      }
+      if ((o.wait -= DT) > 0) continue;
+      o.dead = true;
+      if (o.kind === 'frag') this.explode({ x: o.x, y: o.y, blast: WEAPONS.launcher.blast * 1.4, dmg: WEAPONS.launcher.dmg, owner: o.owner });
+      else if (o.kind === 'fire') {
+        this.hazards.push({ kind: 'fire', x: o.x, y: o.y, r: 110, life: 7, max: 7, dps: 0, owner: o.owner });
+        this.noises.push({ x: o.x, y: o.y, r: 450 });
+        this.fx.push({ k: 'fire', x: r1(o.x), y: r1(o.y) });
+      } else {
+        this.domes.push({ x: o.x, y: o.y, r: DOME_R, hp: 100, life: DOME_TIME, owner: o.owner });
+        this.fx.push({ k: 'dome', x: r1(o.x), y: r1(o.y) });
+      }
     }
-    if (pick === 'armorFill') {
-      if (p.armorTier === 0) p.armorTier = 1;
-      p.armor = ARMOR_TIERS[p.armorTier];
-      return 'Armor plates (armor refilled)';
+    this.thrown = this.thrown.filter((o) => !o.dead);
+    for (const d of this.domes) {
+      d.life -= DT;
+      if (d.life <= 0 || d.hp <= 0) this.fx.push({ k: 'domeend', x: r1(d.x), y: r1(d.y) });
     }
-    if (pick === 'weapon') {
-      // The flamethrower only ever comes out of loot crates.
-      const types = ['smg', 'shotgun', 'rifle', 'flamer', 'dualp', 'dualsmg'];
-      const t = types[Math.floor(Math.random() * types.length)];
-      p.special = { type: t, ammo: weaponStats(p, t).ammo };
-      p.weapon = t;
-      const label = { flamer: 'FLAMETHROWER', dualp: 'DUAL PISTOLS', dualsmg: 'DUAL SMGs' }[t] || t.toUpperCase();
-      return `${label} with full ammo`;
+    this.domes = this.domes.filter((d) => d.life > 0 && d.hp > 0);
+  }
+
+  domeAt(x, y) { return this.domes.find((d) => d.hp > 0 && dist2(x, y, d.x, d.y) < d.r * d.r); }
+
+  // Everything dead is kept outside a dome. The harder they push, the sooner it gives out.
+  holdOut(z) {
+    for (const d of this.domes) {
+      const dx = z.x - d.x, dy = z.y - d.y, l = Math.hypot(dx, dy) || 1, edge = d.r + (z.cr || z.r);
+      if (l >= edge) continue;
+      const push = Math.min(edge - l, 420 * DT);
+      z.x += (dx / l) * push; z.y += (dy / l) * push;
+      d.hp -= (z.big ? 9 : z.boss ? 5 : 0.8) * DT;
+      if (z.state === 'charge') { z.state = 'stun'; z.stT = 1.4; d.hp -= 15; this.fx.push({ k: 'slam', x: r1(z.x), y: r1(z.y) }); }
     }
-    p.up[pick]++;
-    if (pick === 'mag' && p.special) p.special.ammo = weaponStats(p, p.special.type).ammo;
-    return `${UPGRADE_NAMES[pick]} upgrade (level ${p.up[pick]})`;
+  }
+
+  // Bots throw what they carry when it helps.
+  botThrow(p) {
+    if (p.downed || p.dead) return;
+    const near = this.zombies.filter((z) => z.hp > 0 && z.aggro && dist2(z.x, z.y, p.x, p.y) < 420 * 420 && lineClear(this, p.x, p.y, z.x, z.y));
+    const go = (kind, x, y) => { p.thSel = kind; this.throwItem(p, { a: Math.atan2(y - p.y, x - p.x), d: Math.hypot(x - p.x, y - p.y) }); };
+    const close = near.filter((z) => dist2(z.x, z.y, p.x, p.y) < 180 * 180).length;
+    if (p.th.dome && !this.domeAt(p.x, p.y) && (near.some((z) => z.big && z.state === 'windup') || (p.hp < 45 && close >= 4))) return go('dome', p.x, p.y);
+    const far = near.find((z) => dist2(z.x, z.y, p.x, p.y) > 170 * 170 && near.filter((q) => dist2(q.x, q.y, z.x, z.y) < 110 * 110).length >= 5);
+    if (far) for (const k of ['fire', 'frag']) if (p.th[k]) return go(k, far.x, far.y);
+  }
+
+  // ----- the Butcher's chain: mash to wriggle free, or have a teammate shoot it -----
+  mash(p) {
+    if (!p.hook || p.downed || this.time - (p.mashT || 0) < 0.06) return;
+    p.mashT = this.time;
+    p.hook.hp -= 14;
+    if (p.hook.hp <= 0) this.unhook(p, `${p.name} broke free of the hook!`);
+  }
+
+  unhook(p, text) {
+    if (!p.hook) return;
+    p.hook = null;
+    this.fx.push({ k: 'chain', x: r1(p.x), y: r1(p.y) });
+    if (text) this.fxMsg(text);
+  }
+
+  // Knocks a player back in small steps, so nobody lands on the far side of a wall.
+  shove(p, dx, dy) {
+    const n = Math.ceil(Math.hypot(dx, dy) / 10);
+    for (let i = 0; i < n; i++) {
+      p.x += dx / n; p.y += dy / n;
+      for (const s of this.solids) pushOutRect(p, PLAYER_R, s);
+    }
+  }
+
+  // Drags a hooked player in. Returns true while they can't walk.
+  dragged(p) {
+    const h = p.hook;
+    if (!h) return false;
+    const z = this.zombies.find((q) => q.id === h.by && q.hp > 0);
+    if (!z || p.downed || (h.t -= DT) <= 0 || z.state === 'stun' || this.domeAt(p.x, p.y)) { this.unhook(p, z ? null : `${p.name} is free!`); return false; }
+    if (p.bot && this.tickN % 8 === 0) { this.mash(p); if (!p.hook) return false; }
+    const dx = z.x - p.x, dy = z.y - p.y, l = Math.hypot(dx, dy) || 1;
+    if (l < z.r + PLAYER_R + 10) {
+      z.cd = 0.1; // bites as soon as you arrive
+      this.fx.push({ k: 'pulled', id: p.id, x: r1(p.x), y: r1(p.y) });
+      this.unhook(p);
+      return false;
+    }
+    p.x += (dx / l) * 210 * DT; p.y += (dy / l) * 210 * DT;
+    return true;
+  }
+
+  // ----- shoulder cannon: everyone wears one and it aims and fires by itself. It starts as a
+  // pea shooter; each XP level gives a cannon point for its own skill tree, where the railgun
+  // blast is unlocked (every 15 seconds: red lasers lock on, beams go right through the crowd). -----
+  growCannon(p, b) {
+    if (![0, 1, 2].includes(b) || p.cp < 1 || p.cn[b] >= CANNON_MAX) return;
+    p.cp--; p.cn[b]++;
+    if (b === 1 && p.cn[1] === 1) p.railT = 3;
+    this.fx.push({ k: 'cannon', id: p.id, x: r1(p.x), y: r1(p.y), b, n: p.cn[b] });
+  }
+
+  updateRails() {
+    for (const p of this.players.values()) {
+      if (p.bot && p.cp > 0) { const open = [0, 1, 2].filter((b) => p.cn[b] < CANNON_MAX); this.growCannon(p, open[Math.floor(Math.random() * open.length)]); }
+      const guard = p.downed && p.cn[2] >= 3;   // keeps you covered while you're down
+      if ((p.downed && !guard) || p.dead || p.escaped) { p.lock = null; continue; }
+      if (p.lock) {
+        if ((p.lock.t -= DT) <= 0) this.fireRail(p);
+        continue;
+      }
+      if (p.cn[1]) p.railT -= DT;
+      if (!p.cn[1] || p.railT > 0) { this.peaShot(p); continue; }
+      if (this.tickN % 5) continue;
+      const seen = this.zombies.filter((z) => z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < RAIL_SEE * RAIL_SEE && lineClear(this, p.x, p.y, z.x, z.y))
+        .sort((a, b) => (b.boss ? 1 : 0) - (a.boss ? 1 : 0) || dist2(a.x, a.y, p.x, p.y) - dist2(b.x, b.y, p.x, p.y));
+      if (!seen.length) continue;
+      // three different ones if it can; a boss soaks up all three
+      const ids = seen[0].boss ? [seen[0], seen[0], seen[0]] : [0, 1, 2].map((i) => seen[i % seen.length]);
+      if (p.cn[1] < 2) ids.length = 1;
+      p.lock = { t: RAIL_LOCK, ids: ids.map((z) => z.id) };
+      this.fx.push({ k: 'lockon', id: p.id, x: r1(p.x), y: r1(p.y) });
+    }
+  }
+
+  peaShot(p) {
+    if ((p.peaT = (p.peaT || 0) - DT) > 0) return;
+    const lv = p.cn[0], see = p.cn[2] >= 1 ? 620 : PEA_SEE;
+    p.peaT = lv >= 2 ? PEA_GAP * 0.6 : PEA_GAP;
+    const near = this.zombies.filter((z) => z.hp > 0 && z.aggro && dist2(z.x, z.y, p.x, p.y) < see * see)
+      .sort((a, b) => dist2(a.x, a.y, p.x, p.y) - dist2(b.x, b.y, p.x, p.y));
+    const at = [];
+    for (const z of near) if (at.length < (lv >= 3 ? 2 : 1) && lineClear(this, p.x, p.y, z.x, z.y)) at.push(z);
+    if (!at.length) { p.peaT = 0.35; return; }
+    for (const z of at) this.pea(p, Math.atan2(z.y - p.y, z.x - p.x) + (Math.random() - 0.5) * 0.1, lv);
+  }
+
+  pea(p, a, lv) {
+    this.bullets.push({ x: p.x, y: p.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, life: 0.7, dmg: PEA_DMG * (lv ? 2 : 1), hot: lv >= 4, pierce: 1, owner: p.id, hit: new Set(), fire: false, drag: 1, kind: 4, blast: 0, chain: 0 });
+    this.fx.push({ k: 'pea', id: p.id, x: r1(p.x), y: r1(p.y), a: +a.toFixed(2) });
+  }
+
+  // the cannon's kills can leave an overshield behind
+  spark(p, z, chance) {
+    if (p && p.cn[2] >= 2 && Math.random() < chance) this.pickups.push({ id: this.kid++, kind: 'over', x: r1(z.x), y: r1(z.y) });
+  }
+
+  fireRail(p) {
+    const ends = [], big = p.cn[1] >= 3 ? 1.6 : 1;
+    let kills = 0, last = null;
+    p.lock.ids.forEach((id, i) => {
+      const at = this.zombies.find((z) => z.id === id) || this.zombies.find((z) => z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < RAIL_SEE * RAIL_SEE);
+      const a = (at ? Math.atan2(at.y - p.y, at.x - p.x) : p.aim) + (p.lock.ids.length > 1 ? (i - 1) * 0.02 : 0);
+      let l = RAIL_REACH;
+      while (l > 30 && !lineClear(this, p.x, p.y, p.x + Math.cos(a) * l, p.y + Math.sin(a) * l)) l -= 25;
+      const ex = p.x + Math.cos(a) * l, ey = p.y + Math.sin(a) * l;
+      ends.push(r1(ex), r1(ey));
+      for (const z of this.zombies) {
+        if (z.hp <= 0 || !segCircle(p.x, p.y, ex, ey, z.x, z.y, z.r + 26 * big)) continue;
+        z.hp -= z.boss ? RAIL_BOSS * big : RAIL_DMG; z.aggro = true;
+        if (z.boss) z.aggroT = 6;
+        this.fx.push({ k: 'hit', x: r1(z.x), y: r1(z.y), a: +a.toFixed(2) });
+        if (z.hp <= 0) { this.killZombie(z, p.id); kills++; last = z; }
+      }
+      // and it goes off where it ends
+      for (const z of this.zombies) {
+        if (z.hp <= 0 || dist2(z.x, z.y, ex, ey) > (RAIL_POP * big + z.r) ** 2) continue;
+        z.hp -= (z.boss ? 60 : 200) * big; z.aggro = true;
+        if (z.hp <= 0) { this.killZombie(z, p.id); kills++; last = z; }
+      }
+    });
+    if (kills) this.spark(p, last, 0.4);
+    this.zombies = this.zombies.filter((z) => z.hp > 0);
+    p.lock = null; p.railT = p.cn[1] >= 4 ? 10 : RAIL_EVERY;
+    this.noises.push({ x: p.x, y: p.y, r: 500 });
+    this.fx.push({ k: 'rail', id: p.id, x: r1(p.x), y: r1(p.y), e: ends, b: big > 1 ? 1 : 0 });
+  }
+
+  // ----- green totems: stand in the light and the dead can't find you. Stepping in starts a
+  // 30 second clock; when it runs out the light goes out in a blast that burns the swarm. -----
+  placeTotems() {
+    for (let i = 0, n = this.mega ? 9 : 3; i < n; i++) {
+      const s = this.freePoint(350, this.totems, this.mega ? 1100 : 700);
+      this.totems.push({ x: s.x, y: s.y, st: 0, t: 0, bold: [], boldT: 0 });
+    }
+  }
+
+  // The Rot King's own ground has two more, since he never stops raising the dead.
+  plantTotems(z) {
+    z.totems = true;
+    for (let i = 0; i < 2; i++) {
+      const s = this.spotNear(z.x, z.y, 260, 520, 40);
+      if (s) this.totems.push({ x: r1(s.x), y: r1(s.y), st: 0, t: 0, bold: [], boldT: 0 });
+    }
+    this.fxMsg(`${z.name} keeps raising the dead! Lure them to a green light and let it burn them`);
+  }
+
+  // The lit totem hiding this spot, if any.
+  coverAt(x, y) { return this.totems.find((o) => o.st === 1 && dist2(x, y, o.x, o.y) < TOTEM_R * TOTEM_R); }
+
+  updateTotems() {
+    for (const p of this.players.values()) p.cover = null;
+    for (const o of this.totems) {
+      if (o.st === 2) { if ((o.t -= DT) <= 0) o.st = 0; continue; }
+      const inside = [...this.players.values()].filter((p) => !p.dead && !p.escaped && dist2(p.x, p.y, o.x, o.y) < TOTEM_R * TOTEM_R);
+      if (o.st === 0) {
+        const who = inside.find((p) => !p.downed);
+        if (!who) continue;
+        o.st = 1; o.t = TOTEM_TIME; o.bold = []; o.boldT = 5;
+        this.fx.push({ k: 'totem', x: o.x, y: o.y });
+        this.fxMsg(`${who.name} lit a totem! The dead can't find you in the light for ${TOTEM_TIME} seconds`);
+      }
+      for (const p of inside) p.cover = o;
+      // one or two always find their way in
+      o.bold = o.bold.filter((id) => this.zombies.some((z) => z.id === id && z.hp > 0));
+      if ((o.boldT -= DT) <= 0 && o.bold.length < 2 && inside.length) {
+        const z = this.zombies.find((q) => !q.boss && q.hp > 0 && !o.bold.includes(q.id) && dist2(q.x, q.y, o.x, o.y) < 450 * 450);
+        if (z) { o.bold.push(z.id); z.aggro = true; o.boldT = 7; }
+      }
+      if ((o.t -= DT) <= 0) this.burstTotem(o, inside);
+    }
+  }
+
+  burstTotem(o, inside) {
+    o.st = 2; o.t = TOTEM_REST;
+    this.fx.push({ k: 'totemend', x: o.x, y: o.y });
+    this.noises.push({ x: o.x, y: o.y, r: 700 });
+    const near = this.zombies.filter((z) => z.hp > 0 && dist2(z.x, z.y, o.x, o.y) < (TOTEM_BLAST + z.r) ** 2);
+    const small = near.filter((z) => !z.boss).sort((a, b) => dist2(b.x, b.y, o.x, o.y) - dist2(a.x, a.y, o.x, o.y));
+    const spared = small.length >= 5 ? 1 + Math.floor(Math.random() * 2) : 0;
+    const owner = inside.find((p) => !p.downed);
+    small.slice(spared).forEach((z) => { z.hp = 0; this.killZombie(z, owner ? owner.id : 0); });
+    for (const z of near) if (z.boss) { z.hp -= 500; if (z.hp <= 0) this.killZombie(z, owner ? owner.id : 0); }
+    if (small.length) this.fxMsg(`The totem burned ${small.length - spared} of them${spared ? `. ${spared} got through!` : '!'}`);
+    this.zombies = this.zombies.filter((z) => z.hp > 0);
   }
 
   hurt(p, dmg) {
+    // under a dome the dome takes it
+    const dome = this.domes.length && this.domeAt(p.x, p.y);
+    if (dome) { dome.hp -= dmg * 0.4; this.fx.push({ k: 'block', x: r1(p.x), y: r1(p.y) }); return; }
+    p.roll = 0;
+    if (p.over > 0) {
+      const soaked = Math.min(p.over, dmg);
+      p.over -= soaked; dmg -= soaked;
+      this.fx.push({ k: p.over > 0 ? 'block' : 'overend', id: p.id, x: r1(p.x), y: r1(p.y) });
+      if (dmg <= 0) return;
+    }
     dmg *= 1 - 0.1 * pk(p, 'tough');
     // Armor soaks up 60% of each hit until it runs out.
     const absorbed = Math.min(p.armor, dmg * 0.6);
@@ -1047,14 +1850,27 @@ export class Room {
     this.tickN++;
     this.levelTime += DT;
     for (const p of this.players.values()) if (p.bot) updateBot(this, p);
+    if (this.tickN % 10 === 0) for (const p of this.players.values()) {
+      p.danger = this.dangerOf(p);
+      p.aura = 0;
+      for (const q of this.players.values()) {
+        const lit = pk(q, 'beacon') && !q.dead && !q.downed && ((q.light && q.battery > 0) || q.parts.length);
+        if (q !== p && lit && dist2(p.x, p.y, q.x, q.y) < 350 * 350) p.aura = Math.max(p.aura, 0.1 * pk(q, 'beacon'));
+      }
+    }
     this.updatePlayers();
     this.updateKeys();
     this.updatePickups();
     this.updateCrates();
+    this.updatePower();
     this.updateBullets();
     if (this.tickN % 8 === 0) this.computeFlow();
     this.updateZombies();
     this.updateBossShots();
+    this.updateThrown();
+    this.updateTotems();
+    this.updateRails();
+    if (this.tickN % 15 === 0) for (const p of this.players.values()) if (p.bot) this.botThrow(p);
     this.updateWaves();
     this.checkEscape();
     this.checkGameOver();
@@ -1068,8 +1884,10 @@ export class Room {
 
   updatePlayers() {
     for (const p of this.players.values()) {
+      if (p.burstT > 0) p.burstT = Math.max(0, p.burstT - DT);
       if (p.beamT > 0) p.beamT = Math.max(0, p.beamT - DT);
-      if (p.light && p.battery > 0 && !p.downed && !p.escaped) p.battery = Math.max(0, p.battery - BATTERY_DRAIN * (1 - 0.35 * pk(p, 'battery')) * DT);
+      // the battery isn't used while the map lights are on
+      if (this.power.t <= 0 && p.light && p.battery > 0 && !p.downed && !p.escaped) p.battery = Math.max(0, p.battery - BATTERY_DRAIN * (1 - 0.35 * pk(p, 'battery')) * DT);
       if (p.dead || p.escaped) continue;
       if (p.downed) {
         if (p.selfRv > 0) {
@@ -1086,7 +1904,14 @@ export class Room {
           p.downed = false;
           p.dead = true;
           this.fxMsg(`${p.name} bled out`);
+          continue;
         }
+        // Down but not out: you can still turn and fire a pistol.
+        if (p.lastT > 0) p.lastT -= DT;
+        if (p.bot) this.botDownAim(p);
+        if (Number.isFinite(p.input.aim)) p.aim = p.input.aim;
+        p.cd -= DT;
+        if (p.input.shoot && p.cd <= 0) this.fire(p);
         continue;
       }
       const i = p.input;
@@ -1100,12 +1925,18 @@ export class Room {
         const l = Math.hypot(mx, my);
         if (l > 1) { mx /= l; my /= l; }
       }
-      const spd = PLAYER_SPEED * (1 + 0.1 * pk(p, 'swift'));
-      p.x += mx * spd * DT;
-      p.y += my * spd * DT;
+      // sprint: fast but tiring, and running feet are heard
+      if (p.over > 0 && (p.overT -= DT) <= 0) p.over = 0;
+      const run = i.sprint && !p.tired && p.stam > 0 && (mx || my);
+      p.stam = clamp(p.stam + (run ? -DT / SPRINT_TIME : DT / SPRINT_REST), 0, 1);
+      if (p.stam <= 0) p.tired = true; else if (p.stam > 0.3) p.tired = false;
+      if (run) p.noiseR = Math.max(p.noiseR, 230 * (1 - 0.3 * pk(p, 'quiet')));
+      const spd = PLAYER_SPEED * (1 + 0.1 * pk(p, 'swift')) * (run ? SPRINT_SPEED : 1);
+      if (!this.dragged(p)) { p.x += mx * spd * DT; p.y += my * spd * DT; }
       for (const s of this.solids) pushOutRect(p, PLAYER_R, s);
-      p.x = clamp(p.x, PLAYER_R, W - PLAYER_R);
-      p.y = clamp(p.y, PLAYER_R, H - PLAYER_R);
+      p.x = clamp(p.x, PLAYER_R, this.w - PLAYER_R);
+      p.y = clamp(p.y, PLAYER_R, this.h - PLAYER_R);
+      if (this.climb(p)) this.fx.push({ k: 'stairs', id: p.id, x: r1(p.x), y: r1(p.y) });
       if (Number.isFinite(i.aim)) p.aim = i.aim;
       p.cd -= DT;
       if (i.shoot && p.cd <= 0) this.fire(p);
@@ -1128,16 +1959,25 @@ export class Room {
     }
   }
 
+  botDownAim(p) {
+    let z = null, bd = 380 * 380;
+    for (const q of this.zombies) { const d = dist2(q.x, q.y, p.x, p.y); if (q.hp > 0 && d < bd && lineClear(this, p.x, p.y, q.x, q.y)) { bd = d; z = q; } }
+    p.input.shoot = !!z;
+    if (z) p.input.aim = Math.atan2(z.y - p.y, z.x - p.x);
+  }
+
   fire(p) {
-    let wname = p.weapon;
+    const hurt = p.downed && p.lastT <= 0;   // on the ground: pistol only
+    let wname = hurt ? 'pistol' : p.weapon;
     if (wname !== 'pistol') {
       if (!p.special || p.special.ammo <= 0) {
-        p.special = null;
-        wname = p.weapon = 'pistol';
+        this.dropGun(p);
+        return;
       } else p.special.ammo--;
     }
     const w = weaponStats(p, wname);
-    p.cd = w.rate;
+    p.cd = w.rate * (hurt ? DOWN_FIRE : 1) * (pk(p, 'bloodrush') && p.danger >= 1.6 ? 1 - 0.2 * pk(p, 'bloodrush') : 1);
+    w.dmg *= (p.burstT > 0 ? 2 : 1) * (1 + p.aura);
     // Dual wield alternates hands: bullets leave from the left or right gun.
     let side = 0;
     if (w.dual) { p.hand = p.hand === 1 ? -1 : 1; side = p.hand * 9; }
@@ -1149,19 +1989,17 @@ export class Room {
         x: p.x + Math.cos(p.aim) * 20 + ox, y: p.y + Math.sin(p.aim) * 20 + oy,
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
         life: w.life, dmg: w.dmg, pierce: w.pierce, owner: p.id, hit: new Set(), fire: !!w.fire, drag: w.drag || 1,
+        kind: w.kind || 0, blast: w.blast || 0, chain: w.chain || 0,
       });
     }
     this.fx.push({ k: 'shot', x: r1(p.x + ox), y: r1(p.y + oy), w: wname, a: +p.aim.toFixed(2) });
-    p.noiseR = Math.max(p.noiseR, (NOISE[wname] || 500) * (1 - 0.3 * pk(p, 'quiet')));
-    if (p.special && p.special.ammo <= 0 && p.weapon !== 'pistol') {
-      p.special = null;
-      p.weapon = 'pistol';
-    }
+    p.noiseR = Math.max(p.noiseR, (NOISE[wname] || 500) * (p.downed ? 0.5 : 1) * (1 - 0.3 * pk(p, 'quiet')));
+    if (wname !== 'pistol' && p.special && p.special.ammo <= 0) this.dropGun(p);
   }
 
   updateKeys() {
     for (const key of this.keys) {
-      if (key.entered || key.eaten) continue;
+      if (key.entered || key.eaten || key.hid) continue;
       if (key.carrier !== null) {
         const c = this.players.get(key.carrier);
         if (!c || c.downed || c.dead) {
@@ -1234,13 +2072,21 @@ export class Room {
         const reach = 30 + 22 * pk(p, 'scavenger');
         if (dist2(p.x, p.y, k.x, k.y) > reach * reach) continue;
         let taken = false;
+        if (k.kind === 'fuse' || k.kind === 'carbatt') {
+          if (p.bot) continue;   // leave the parts for people
+          p.parts.push(k.kind);
+          this.fxMsg(`${p.name} has the ${k.kind === 'fuse' ? 'FUSE' : 'CAR BATTERY'}! Take it to the sparking fuse box`);
+          this.fx.push({ k: 'pick', x: k.x, y: k.y, kind: k.kind, id: p.id });
+          this.pickups.splice(i, 1);
+          continue;
+        }
         if (k.kind === 'med') {
           if (p.hp < 100) { p.hp = Math.min(100, p.hp + 50); taken = true; }
         } else if (k.kind === 'ammo') {
-          if (p.special) {
-            const max = weaponStats(p, p.special.type).ammo;
-            p.special.ammo = Math.min(max, p.special.ammo + Math.ceil(max / 2));
-            taken = true;
+          for (const g of p.guns) {
+            const max = weaponStats(p, g.type).ammo;
+            if (g.ammo < max || p.bot) taken = true;
+            g.ammo = Math.min(max, g.ammo + Math.ceil(max / 2));
           }
         } else if (k.kind === 'armor') {
           if (p.armorTier === 0) p.armorTier = 1;
@@ -1248,13 +2094,20 @@ export class Room {
           if (p.armor < max) { p.armor = Math.min(max, p.armor + 50); taken = true; }
         } else if (k.kind === 'battery') {
           if (p.battery < 100) { p.battery = Math.min(100, p.battery + BATTERY_PICKUP); taken = true; }
+        } else if (k.kind === 'over') {
+          if (p.over < OVER_MAX * 0.9) { p.over = OVER_MAX; p.overT = OVER_TIME; taken = true;
+            // shared shield: teammates close by get one too
+            if (p.cn[2] >= 4) for (const q of this.standing()) if (dist2(q.x, q.y, p.x, p.y) < 400 * 400) { q.over = OVER_MAX; q.overT = OVER_TIME; } }
+        } else if (THROW_MAX[k.kind]) {
+          taken = this.giveThrow(p, k.kind);
         } else if (k.kind === 'beam') {
           p.beamT = WIDE_BEAM_TIME;
           taken = true;
         } else {
-          p.special = { type: k.kind, ammo: weaponStats(p, k.kind).ammo };
-          p.weapon = k.kind;
-          taken = true;
+          const mine = p.guns.find((g) => g.type === k.kind);
+          // with 4 guns already, only swap one out if the player asks for it
+          taken = p.bot || (mine ? mine.ammo < weaponStats(p, k.kind).ammo : p.guns.length < 4 || p.input.interact);
+          if (taken) this.giveGun(p, k.kind);
         }
         if (taken) {
           this.fx.push({ k: 'pick', x: k.x, y: k.y, kind: k.kind, id: p.id });
@@ -1272,12 +2125,22 @@ export class Room {
       b.y += b.vy * DT;
       b.life -= DT;
       if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
-      if (b.life <= 0 || b.x < 0 || b.y < 0 || b.x > W || b.y > H) { b.dead = true; continue; }
+      if (b.life <= 0 || b.x < 0 || b.y < 0 || b.x > this.w || b.y > this.h) { b.dead = true; continue; }
       const mx = (px + b.x) / 2, my = (py + b.y) / 2;
       if (this.solids.some((s) => pointInRect(b.x, b.y, s) || pointInRect(mx, my, s))) {
         b.dead = true;
+        b.x = px; b.y = py;   // stop in front of the wall
         if (!b.fire) this.fx.push({ k: 'spark', x: r1(mx), y: r1(my) });
         continue;
+      }
+      for (const p of this.players.values()) {
+        if (!p.hook || b.owner === p.id || b.hit.has(p)) continue;
+        const z = zs.find((q) => q.id === p.hook.by);
+        if (!z || !segsCross(px, py, b.x, b.y, p.x, p.y, z.x, z.y)) continue;
+        b.hit.add(p);
+        p.hook.hp -= b.dmg * 2;
+        this.fx.push({ k: 'spark', x: r1(b.x), y: r1(b.y) });
+        if (p.hook.hp <= 0) this.unhook(p, `${this.players.get(b.owner)?.name || 'A teammate'} shot the chain! ${p.name} is free`);
       }
       for (const z of zs) {
         if (z.hp <= 0 || b.hit.has(z.id)) continue;
@@ -1286,6 +2149,12 @@ export class Room {
         z.hp -= b.dmg;
         z.aggro = true;
         if (z.boss) z.aggroT = 6;
+        if (b.kind === 4) {   // shoulder cannon: too small to shove anything
+          if (b.hot) { z.burn = BURN_TIME; z.burnOwner = b.owner; }
+          if (z.hp <= 0) { this.killZombie(z, b.owner); this.spark(this.players.get(b.owner), z, 0.08); }
+          b.dead = true;
+          break;
+        }
         if (b.fire) {
           z.burn = BURN_TIME;
           z.burnOwner = b.owner;
@@ -1298,11 +2167,50 @@ export class Room {
         z.y += (b.vy / sp) * kb;
         this.fx.push({ k: 'hit', x: r1(z.x), y: r1(z.y), a: +Math.atan2(b.vy, b.vx).toFixed(2) });
         if (z.hp <= 0) this.killZombie(z, b.owner);
+        if (b.chain) this.chainFrom(z, b);
         if (--b.pierce <= 0) { b.dead = true; break; }
       }
     }
+    for (const b of this.bullets) if (b.dead && b.blast) this.explode(b);
     this.bullets = this.bullets.filter((b) => !b.dead);
     this.zombies = zs.filter((z) => z.hp > 0);
+  }
+
+  // The more zombies crowd around you, the more XP each kill is worth: up to x3.
+  dangerOf(p) {
+    let n = 0;
+    for (const z of this.zombies) if (z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < 300 * 300) n += z.boss ? 4 : 1;
+    return Math.min(3, 1 + Math.max(0, n - 2) * 0.2);
+  }
+
+  // Filling the bar earns a skill point. Use it right away to be safe, or hold on to it:
+  // every unused point adds 50% to the XP you earn, but going down loses them all.
+  gainXp(p, base) {
+    if (p.downed || p.dead) return;
+    this.addXp(p, base * (pk(p, 'bloodrush') && p.danger >= 1.6 ? 1 + 0.25 * pk(p, 'bloodrush') : 1) * this.dangerOf(p) * (1 + 0.5 * p.sp));
+  }
+
+  addXp(p, amount) {
+    p.xp += amount;
+    while (p.xp >= xpNeed(p.xl)) {
+      p.xp -= xpNeed(p.xl); p.xl++; p.sp++; p.cp++;
+      this.fx.push({ k: 'lvl', id: p.id, x: r1(p.x), y: r1(p.y) });
+    }
+    if (p.bot && p.sp > 0 && !p.loot) this.offerSkill(p);
+  }
+
+  offerSkill(p) {
+    p.sp--;
+    const open = Object.keys(PERKS).filter((id) => pk(p, id) < PERKS[id].max);
+    const opts = [];
+    while (opts.length < 3 && open.length) {
+      const id = open.splice(Math.floor(Math.random() * open.length), 1)[0];
+      opts.push({ id: 'perk:' + id, name: PERKS[id].name.toUpperCase(), desc: PERKS[id].desc });
+    }
+    if (!opts.length) opts.push({ id: 'heal', name: 'MED KIT', desc: 'Back to full health' });
+    p.loot = { opts, t: LOOT_TIME, safe: 0 };
+    if (p.bot) this.takeLoot(p, Math.floor(Math.random() * opts.length));
+    else send(p.ws, { t: 'loot', skill: 1, opts, time: LOOT_TIME });
   }
 
   killZombie(z, ownerId) {
@@ -1316,6 +2224,11 @@ export class Room {
       const streakMult = Math.min(STREAK_MAX, 1 + owner.streak * STREAK_STEP);
       const pts = Math.round((KILL_POINTS[z.boss ? 'boss' : z.type] || 10) * lvMult * streakMult);
       owner.score += pts;
+      this.gainXp(owner, KILL_XP[z.boss ? 'boss' : z.type] || 10);
+      if (pk(owner, 'roll') && owner.burstT <= 0 && ++owner.roll >= (pk(owner, 'roll') > 1 ? 7 : 10)) {
+        owner.roll = 0; owner.burstT = 5;
+        this.fx.push({ k: 'roll', id: owner.id, x: r1(owner.x), y: r1(owner.y) });
+      }
       if (pk(owner, 'vamp') && !owner.downed && !owner.dead) owner.hp = Math.min(100, owner.hp + 2 * pk(owner, 'vamp'));
       this.fx.push({ k: 'pts', id: owner.id, x: r1(z.x), y: r1(z.y), v: pts, b: z.boss ? 1 : 0, s: +streakMult.toFixed(1) });
       if (z.boss) {
@@ -1328,15 +2241,25 @@ export class Room {
         }
       }
     }
+    if (z.big) { this.bigReward(z, owner); return; }
+    if (z.boss && z.variant === 1) {
+      // the Belcher pops: finish it from a distance
+      for (let i = 0; i < 5; i++) {
+        const a = i * 1.57, d = i ? 95 : 0;
+        this.hazards.push({ kind: 'gas', x: z.x + Math.cos(a) * d, y: z.y + Math.sin(a) * d, r: 30, grow: 170, maxR: 135, life: 7, max: 7, dps: 9 });
+      }
+      this.fx.push({ k: 'belch', x: r1(z.x), y: r1(z.y), a: 0 });
+    }
     if (z.boss) {
       this.fx.push({ k: 'boom', x: r1(z.x), y: r1(z.y) });
       this.noises.push({ x: z.x, y: z.y, r: 1100 });
+      if (this.power.src === 'boss') this.dropFuse(z.x, z.y - 40, 'fell out of the boss');
       const dropped = this.keys.filter((k) => k.eaten === z.id);
       dropped.forEach((k, i) => {
         const a = (i / Math.max(1, dropped.length)) * Math.PI * 2 + Math.random();
         const pos = { x: z.x + Math.cos(a) * 45, y: z.y + Math.sin(a) * 45 };
         for (const s of this.solids) pushOutRect(pos, 14, s);
-        k.eaten = null; k.x = r1(clamp(pos.x, 20, GATE_X - 20)); k.y = r1(clamp(pos.y, 20, H - 20));
+        k.eaten = null; k.hid = null; k.x = r1(clamp(pos.x, 20, this.gateX - 20)); k.y = r1(clamp(pos.y, 20, this.h - 20));
       });
       // The burst also showers loot.
       this.pickups.push({ id: this.kid++, kind: 'med', x: r1(z.x + 20), y: r1(z.y - 20) });
@@ -1348,8 +2271,16 @@ export class Room {
       return;
     }
     this.fx.push({ k: 'die', x: r1(z.x), y: r1(z.y), t: ZTYPE_INDEX[z.type] });
+    // a key card carried by the swarm: any swarm zombie might drop it, and the 15th always does
+    if (z.swarm) {
+      if (this.power.src === 'swarm' && (++this.power.kills >= 15 || Math.random() < 0.08)) this.dropFuse(z.x + 20, z.y, 'was dropped by a zombie');
+      const key = this.keys.find((k) => k.hid === 'swarm' && (++k.kills >= 15 || Math.random() < 0.08));
+      if (key) this.dropKey(key, z.x, z.y, 'was dropped by a swarm zombie');
+    }
     const roll = Math.random();
-    if (roll < (z.type === 'brute' ? 0.5 : 0.045)) {
+    if (Math.random() < (z.type === 'brute' ? 0.05 : 0.005)) this.pickups.push({ id: this.kid++, kind: 'over', x: r1(z.x), y: r1(z.y) });
+    else if (Math.random() < (z.type === 'brute' ? 0.2 : 0.012)) this.pickups.push({ id: this.kid++, kind: ['frag', 'fire', 'frag', 'fire', 'dome'][Math.floor(Math.random() * 5)], x: r1(z.x), y: r1(z.y) });
+    else if (roll < (z.type === 'brute' ? 0.5 : 0.045)) {
       this.pickups.push({ id: this.kid++, kind: 'ammo', x: r1(z.x), y: r1(z.y) });
     } else if (roll < (z.type === 'brute' ? 0.7 : 0.065)) {
       this.pickups.push({ id: this.kid++, kind: 'med', x: r1(z.x), y: r1(z.y) });
@@ -1358,48 +2289,51 @@ export class Room {
 
   // Breadth-first distance field from every standing player, so zombies path around buildings.
   computeFlow() {
-    const dist = this.flow || (this.flow = new Int32Array(GW * GH));
+    const dist = this.flow || (this.flow = new Int32Array(this.gw * this.gh));
     dist.fill(-1);
-    const q = this.flowQ || (this.flowQ = new Int32Array(GW * GH));
+    const q = this.flowQ || (this.flowQ = new Int32Array(this.gw * this.gh));
     let head = 0, tail = 0;
     for (const p of this.standing()) {
-      const gx = clamp(Math.floor(p.x / CELL), 0, GW - 1);
-      const gy = clamp(Math.floor(p.y / CELL), 0, GH - 1);
-      const idx = gy * GW + gx;
+      const gx = clamp(Math.floor(p.x / CELL), 0, this.gw - 1);
+      const gy = clamp(Math.floor(p.y / CELL), 0, this.gh - 1);
+      const idx = gy * this.gw + gx;
       if (dist[idx] === -1) { dist[idx] = 0; q[tail++] = idx; }
     }
     const blocked = this.blocked;
     while (head < tail) {
       const idx = q[head++];
-      const gx = idx % GW, gy = (idx / GW) | 0;
+      const gx = idx % this.gw, gy = (idx / this.gw) | 0;
       const d = dist[idx] + 1;
+      const up = this.links.size && this.links.get(idx);
+      if (up) for (const n of up) if (dist[n] === -1) { dist[n] = d; q[tail++] = n; }
       if (gx > 0) { const n = idx - 1; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
-      if (gx < GW - 1) { const n = idx + 1; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
-      if (gy > 0) { const n = idx - GW; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
-      if (gy < GH - 1) { const n = idx + GW; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
+      if (gx < this.gw - 1) { const n = idx + 1; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
+      if (gy > 0) { const n = idx - this.gw; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
+      if (gy < this.gh - 1) { const n = idx + this.gw; if (dist[n] === -1 && !blocked[n]) { dist[n] = d; q[tail++] = n; } }
     }
   }
 
   flowDir(z, target) {
-    const gx = clamp(Math.floor(z.x / CELL), 0, GW - 1);
-    const gy = clamp(Math.floor(z.y / CELL), 0, GH - 1);
-    const here = this.flow[gy * GW + gx];
-    if (here !== -1 && here <= 3) return null; // close: go straight at the player
+    const gx = clamp(Math.floor(z.x / CELL), 0, this.gw - 1);
+    const gy = clamp(Math.floor(z.y / CELL), 0, this.gh - 1);
+    const here = this.flow[gy * this.gw + gx];
+    if (here !== -1 && here <= 3 && dist2(z.x, z.y, target.x, target.y) < 150 * 150) return null; // close: go straight at the player
     let best = here === -1 ? Infinity : here;
     let bx = 0, by = 0;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const nx = gx + dx, ny = gy + dy;
-        if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
-        const n = ny * GW + nx;
+        if (nx < 0 || ny < 0 || nx >= this.gw || ny >= this.gh) continue;
+        const n = ny * this.gw + nx;
         if (this.blocked[n]) continue;
-        if (dx && dy && (this.blocked[gy * GW + nx] || this.blocked[ny * GW + gx])) continue;
+        if (dx && dy && (this.blocked[gy * this.gw + nx] || this.blocked[ny * this.gw + gx])) continue;
         const v = this.flow[n];
         if (v !== -1 && v < best) { best = v; bx = dx; by = dy; }
       }
     }
-    if (best === Infinity || (bx === 0 && by === 0)) return null;
+    // no lower neighbour: on a stair pad's edge, so walk to the middle of this cell, which is on the pad
+    if (best === Infinity || (bx === 0 && by === 0 && here < 1)) return null;
     const tx = (gx + bx) * CELL + CELL / 2, ty = (gy + by) * CELL + CELL / 2;
     const l = Math.hypot(tx - z.x, ty - z.y) || 1;
     return { x: (tx - z.x) / l, y: (ty - z.y) / l };
@@ -1407,7 +2341,9 @@ export class Room {
 
   updateZombies() {
     const standing = this.standing();
+    const down = [...this.players.values()].filter((p) => p.downed && !p.dead);
     const zs = this.zombies;
+    const lit = this.totems.filter((o) => o.st === 1);
     // Gather this tick's noises: each player's loudest shot, plus crates and explosions.
     const noises = this.noises;
     for (const p of this.players.values()) {
@@ -1420,11 +2356,20 @@ export class Room {
         z.hp -= BURN_DPS * DT;
         if (z.hp <= 0) { this.killZombie(z, z.burnOwner); continue; }
       }
-      if (z.boss) { this.updateBoss(z, standing); continue; }
+      if (z.boss) { this.updateBoss(z, lit.length ? standing.filter((p) => !p.cover) : standing); continue; }
       let target = null, best = Infinity;
       for (const p of standing) {
         const d = dist2(p.x, p.y, z.x, z.y);
         if (d < best) { best = d; target = p; }
+      }
+      // Someone on the ground draws half the attention: only every other zombie goes for them,
+      // and only when they're close by and in plain sight.
+      let easy = false;
+      if (down.length && z.id % 2 && z.aggro) {
+        for (const p of down) {
+          const d = dist2(p.x, p.y, z.x, z.y);
+          if (d < best && d < 450 * 450 && lineClear(this, z.x, z.y, p.x, p.y)) { best = d; target = p; easy = true; }
+        }
       }
       if (!z.aggro) {
         // Idle wanderers spot you up close (farther if your flashlight is on)...
@@ -1436,7 +2381,7 @@ export class Room {
         if (!z.aggro) {
           for (const n of noises) {
             const d2n = dist2(n.x, n.y, z.x, z.y);
-            if (d2n > n.r * n.r) continue;
+            if (d2n > n.r * n.r || this.floorAt(n.y) !== this.floorAt(z.y)) continue;
             if (d2n < (n.r * 0.4) ** 2) { z.aggro = true; z.inv = null; break; }
             z.inv = { x: n.x + (Math.random() - 0.5) * 80, y: n.y + (Math.random() - 0.5) * 80, t: 12 };
           }
@@ -1451,7 +2396,7 @@ export class Room {
         if (l < 30 || z.inv.t <= 0) z.inv = null;
         else { dirX = dx / l; dirY = dy / l; speed *= 0.8; }
       } else if (target && z.aggro) {
-        const f = this.flowDir(z, target);
+        const f = easy ? null : this.flowDir(z, target);
         if (f) { dirX = f.x; dirY = f.y; }
         else {
           const l = Math.sqrt(best) || 1;
@@ -1464,19 +2409,32 @@ export class Room {
         dirX = Math.cos(z.wa); dirY = Math.sin(z.wa);
         speed *= 0.35;
       }
+      // drawn to a totem's light, but they lose you at its edge and shuffle around it
+      const blind = target && target.cover && !target.cover.bold.includes(z.id) ? target.cover : null;
+      if (blind) {
+        const dx = z.x - blind.x, dy = z.y - blind.y, l = Math.hypot(dx, dy) || 1, edge = TOTEM_R + 25 + (z.id % 6) * 18;
+        if (l < edge + 25) {
+          const way = z.id % 2 ? 1 : -1, out = clamp((edge - l) / 30, -1, 1);
+          dirX = (dx / l) * out - (dy / l) * way * 0.35; dirY = (dy / l) * out + (dx / l) * way * 0.35;
+          if (l > TOTEM_R) speed *= 0.6;
+        }
+      }
       z.x += dirX * speed * DT;
       z.y += dirY * speed * DT;
       if (dirX || dirY) z.a = Math.atan2(dirY, dirX);
+      if (z.aggro) this.climb(z);
 
-      if (target && z.cd <= 0) {
+      if (target && !blind && z.cd <= 0) {
         const reach = z.r + PLAYER_R + 6;
         if (best < reach * reach) {
           z.cd = 1;
           this.fx.push({ k: 'hurt', id: target.id, x: r1(target.x), y: r1(target.y) });
-          this.hurt(target, z.dmg);
+          if (target.downed) target.bleed -= z.dmg * DOWN_BITE;   // a crowd makes you bleed out much faster
+          else this.hurt(target, z.dmg);
         }
       }
     }
+    if (this.domes.length) for (const z of zs) if (z.hp > 0) this.holdOut(z);
     // Separation so the swarm spreads out instead of stacking.
     for (let i = 0; i < zs.length; i++) {
       if (zs[i].hp <= 0) continue;
@@ -1499,16 +2457,25 @@ export class Room {
     this.noises = [];
     this.zombies = zs.filter((z) => z.hp > 0);
     for (const z of this.zombies) {
-      for (const s of this.solids) pushOutRect(z, z.r, s);
-      z.x = clamp(z.x, z.r, W - z.r);
-      z.y = clamp(z.y, z.r, H - z.r);
+      for (const s of this.solids) pushOutRect(z, z.cr || z.r, s);
+      z.x = clamp(z.x, z.r, this.w - z.r);
+      z.y = clamp(z.y, z.r, this.h - z.r);
     }
   }
 
   downPlayer(p) {
+    this.unhook(p);
     p.hp = 0;
     p.downed = true;
-    p.bleed = BLEED_TIME * (1 + 0.5 * pk(p, 'grit'));
+    p.roll = 0; p.cd = 0.4;
+    p.lastT = 6 * pk(p, 'laststand');
+    this.dropParts(p);
+    if (p.sp > 0 || p.xp > 0) {
+      // the gamble: skill points you hadn't used yet are gone
+      if (p.sp > 0) this.fxMsg(`${p.name} went down with ${p.sp} unused skill point${p.sp > 1 ? 's' : ''}. LOST!`);
+      p.sp = 0; p.xp = 0;
+    }
+    p.bleed = BLEED_TIME * (this.mega ? 2 : 1) * (1 + 0.5 * pk(p, 'grit'));
     p.rv = 0;
     this.fx.push({ k: 'down', id: p.id, x: r1(p.x), y: r1(p.y) });
     if (p.swUsed < pk(p, 'second')) {
@@ -1557,9 +2524,12 @@ export class Room {
         w.state = 'swarm';
         w.index++;
         w.toSpawn = this.swarmSize();
+        this.swarmN = (this.swarmN || 0) + 1;   // counted over the whole run
+        const big = this.swarmN % BIG_EVERY === 0;
         w.spawnAcc = 0;
         this.fx.push({ k: 'horde' });
         this.fxMsg(`SWARM ${w.index} INCOMING!`);
+        if (big) this.spawnBig();
       }
     } else if (w.state === 'swarm') {
       if (w.toSpawn > 0) {
@@ -1578,7 +2548,7 @@ export class Room {
       }
     }
     // Lingering too long: stragglers keep trickling in.
-    if (this.levelTime > 150 && this.tickN % Math.max(20, 90 - Math.floor(this.levelTime / 10)) === 0) {
+    if (this.zombies.length < 220 && this.levelTime > (this.mega ? 420 : 210) && this.tickN % Math.max(20, 90 - Math.floor((this.levelTime - 60) / 10)) === 0) {
       this.spawnZombie(false, true);
     }
   }
@@ -1601,16 +2571,27 @@ export class Room {
     const standing = this.standing();
     for (let tries = 0; tries < 30 && !pos; tries++) {
       let x, y;
+      if (!idle && this.mega && standing.length) {
+        // the city is too big for map edges: swarms close in from out of sight, on your own floor
+        const p = standing[Math.floor(Math.random() * standing.length)];
+        const s = this.spotNear(p.x, p.y, 950, 1600, t.r);
+        if (!s || this.floorAt(s.y) !== this.floorAt(p.y) || this.flow[Math.floor(s.y / CELL) * this.gw + Math.floor(s.x / CELL)] === -1) continue;
+        if (standing.some((o) => dist2(o.x, o.y, s.x, s.y) < 850 * 850)) continue;
+        pos = s;
+        continue;
+      }
       if (idle) {
-        x = 300 + Math.random() * (GATE_X - 400);
-        y = 100 + Math.random() * (H - 200);
+        x = 300 + Math.random() * (this.gateX - 400);
+        y = 100 + Math.random() * (this.h - 200);
       } else {
         // Swarms pour in from the map edges (never from the escape zone).
         const side = Math.floor(Math.random() * 3);
-        if (side === 0) { x = 30; y = Math.random() * H; }
-        else if (side === 1) { x = Math.random() * (GATE_X - 60); y = 30; }
-        else { x = Math.random() * (GATE_X - 60); y = H - 30; }
+        if (side === 0) { x = 30; y = Math.random() * this.h; }
+        else if (side === 1) { x = Math.random() * (this.gateX - 60); y = 30; }
+        else { x = Math.random() * (this.gateX - 60); y = this.h - 30; }
       }
+      // big map: come in from the stretch of edge near someone, not from the far side
+      if (!idle && tries < 24 && standing.length && !standing.some((p) => dist2(p.x, p.y, x, y) < 1700 * 1700)) continue;
       const minD = idle ? 600 : 520;
       if (standing.some((p) => dist2(p.x, p.y, x, y) < minD * minD)) continue;
       if (this.solids.some((s) => rectCircleDist2(s, x, y) < (t.r + 4) ** 2)) continue;
@@ -1647,7 +2628,7 @@ export class Room {
     if (!this.gateOpen) return;
     for (const p of this.standing()) {
       if (!pointInRect(p.x, p.y, this.exitZone)) continue;
-      p.escaped = ++this.placeCount;
+      p.escaped = ++this.placeCount; p.hook = null;
       const ord = ['', '1st', '2nd', '3rd'][p.escaped] || `${p.escaped}th`;
       this.fx.push({ k: 'escape', id: p.id });
       if (p.escaped === 1) {
@@ -1712,43 +2693,63 @@ export class Room {
       gate: this.gateOpen,
       mode: this.mode,
       ct: this.mode === 'race' && this.placeCount > 0 ? +Math.max(0, this.closeTimer).toFixed(1) : 0,
-      wave: { s: this.wave.state, t: +Math.max(0, this.wave.timer).toFixed(1), i: this.wave.index,
+      wave: { b: BIG_EVERY - ((this.swarmN || 0) % BIG_EVERY), s: this.wave.state, t: +Math.max(0, this.wave.timer).toFixed(1), i: this.wave.index,
         left: this.zombies.filter((z) => z.swarm).length + this.wave.toSpawn },
       p: [...this.players.values()].map((p) => ({
         id: p.id, n: p.name, c: p.color, bot: p.bot ? 1 : 0,
         pk: p.perks ? Object.entries(p.perks) : [], pick: p.offer ? 1 : 0, sw: p.selfRv > 0 ? +p.selfRv.toFixed(1) : 0,
         x: r1(p.x), y: r1(p.y), a: +(p.aim || 0).toFixed(2),
         hp: Math.max(0, Math.ceil(p.hp)), dn: p.downed ? 1 : 0, dd: p.dead ? 1 : 0,
-        w: p.weapon, am: p.special ? p.special.ammo : -1,
-        rv: +p.rv.toFixed(2), bl: Math.ceil(p.bleed), k: p.kills, sc: p.score, es: p.escaped || 0, bt: p.beamT > 0 ? +p.beamT.toFixed(1) : 0,
+        w: p.downed && p.lastT <= 0 ? 'pistol' : p.weapon, am: p.special ? p.special.ammo : -1, gs: p.guns.map((g) => [g.type, g.ammo]),
+        ov: Math.ceil(p.over), cn: p.cn, cp: p.cp, rg: p.cn[1] ? +clamp(1 - p.railT / (p.cn[1] >= 4 ? 10 : RAIL_EVERY), 0, 1).toFixed(2) : -1, lk: p.lock ? p.lock.ids : 0, cv: p.cover ? 1 : 0, th: [p.th.dome, p.th.frag, p.th.fire], ts: Object.keys(THROW_MAX).indexOf(p.thSel), hk: p.hook ? [p.hook.by, +(p.hook.hp / 100).toFixed(2)] : 0,
+        rv: +p.rv.toFixed(2), bl: Math.max(0, Math.ceil(p.bleed)), k: p.kills, sc: p.score, es: p.escaped || 0, bt: p.beamT > 0 ? +p.beamT.toFixed(1) : 0,
         bat: Math.ceil(p.battery), lo: p.light && p.battery > 0 ? 1 : 0, lsw: p.light ? 1 : 0,
         sk: (this.time || 0) - p.lastKill <= STREAK_WINDOW && p.streak > 0 ? +Math.min(STREAK_MAX, 1 + p.streak * STREAK_STEP).toFixed(1) : 0,
         ar: Math.ceil(p.armor), arM: ARMOR_TIERS[p.armorTier], up: p.up,
+        xp: +(p.xp / xpNeed(p.xl)).toFixed(3), xl: p.xl, sp: p.sp, dg: +p.danger.toFixed(1), stm: +p.stam.toFixed(2), pt: p.parts,
+        bu: +p.burstT.toFixed(1), ls: p.downed ? +Math.max(0, p.lastT).toFixed(1) : 0, bm: Math.round(BLEED_TIME * (this.mega ? 2 : 1) * (1 + 0.5 * pk(p, 'grit'))),
+        fl: [p.lamp.long, p.lamp.wide, p.lamp.rear, p.lamp.bar],
         op: p.openId ? +(p.openT / CRATE_OPEN_TIME).toFixed(2) : 0,
       })),
       cr: this.crates.map((c) => [c.id, c.x, c.y, +c.prog.toFixed(2)]),
       keys: this.keys.map((k) => ({
-        id: k.id, o: k.owner, c: k.color, x: k.x, y: k.y, cr: k.carrier, e: k.entered ? 1 : 0, eat: k.eaten ? 1 : 0,
+        id: k.id, o: k.owner, c: k.color, x: k.hid ? 0 : k.x, y: k.hid ? 0 : k.y, cr: k.carrier, e: k.entered ? 1 : 0, eat: k.eaten ? 1 : 0, h: k.hid || 0,
       })),
-      boss: (() => {
-        const b = this.zombies.find((z) => z.boss);
-        return b ? { id: b.id, n: b.name, v: b.variant, hp: +(b.hp / b.maxHp).toFixed(3), x: r1(b.x), y: r1(b.y),
-          st: b.state, atk: b.atk || null, ta: +b.ta.toFixed(2), wt: +Math.max(0, b.stT).toFixed(2), en: b.enraged ? 1 : 0, ate: b.eaten.filter((id) => this.keys.find((k) => k.id === id && k.eaten === b.id)).length } : null;
-      })(),
-      z: this.zombies.map((z) => [z.id, ZTYPE_INDEX[z.type], r1(z.x), r1(z.y), +(z.hp / z.maxHp).toFixed(2), +z.a.toFixed(1), z.burn > 0 ? 1 : 0, !z.aggro && z.inv ? 1 : 0]),
-      b: this.bullets.map((b) => [r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), b.fire ? +(b.life).toFixed(2) : 0]),
+      ...Object.fromEntries([['boss', false], ['big', true]].map(([name, big]) => {
+        const b = this.zombies.find((z) => z.boss && !!z.big === big);
+        return [name, b ? { id: b.id, n: b.name, v: b.variant, hp: +(b.hp / b.maxHp).toFixed(3), x: r1(b.x), y: r1(b.y),
+          st: b.state, atk: b.atk || null, ta: +b.ta.toFixed(2), wt: +Math.max(0, b.stT).toFixed(2), en: b.enraged ? 1 : 0, ate: b.eaten.filter((id) => this.keys.find((k) => k.id === id && k.eaten === b.id)).length } : null];
+      })),
+      zn: this.zombies.length,
+      ZZ: this.zombies.map((z) => [z.id, ZTYPE_INDEX[z.type], r1(z.x), r1(z.y), +(z.hp / z.maxHp).toFixed(2), +z.a.toFixed(1), z.burn > 0 ? 1 : 0, !z.aggro && z.inv ? 1 : 0]),
+      BB: this.bullets.map((b) => [r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), b.fire ? +(b.life).toFixed(2) : 0, b.kind]),
+      pw: [this.power.x, this.power.y, +Math.max(0, this.power.t).toFixed(1), this.power.fuse, this.power.batt, +this.power.prog.toFixed(2)],
       pk: this.pickups.map((k) => [k.id, k.kind, k.x, k.y]),
-      bs: this.bossShots.map((s) => [r1(s.x), r1(s.y), r1(s.vx), r1(s.vy), s.kind]),
+      bs: this.bossShots.map((s) => [r1(s.x), r1(s.y), r1(s.vx), r1(s.vy), s.kind, s.by ? 1 : 0]),
+      dm: this.domes.map((d) => [r1(d.x), r1(d.y), d.r, +(d.hp / 100).toFixed(2), +(d.life / DOME_TIME).toFixed(2)]),
+      tw: this.thrown.map((o) => [o.kind, r1(o.x), r1(o.y), +Math.min(1, o.t / o.T).toFixed(2)]),
+      tt: this.totems.map((o) => [o.x, o.y, o.st, Math.ceil(o.t)]),
       hz: this.hazards.map((h) => [r1(h.x), r1(h.y), r1(h.r), h.kind, +(h.life / h.max).toFixed(2)]),
       fx: this.fx,
     };
     this.fx = [];
-    // Each player only sees the passcode written on keys they carry.
+    const { ZZ, BB } = msg;
+    const things = JSON.stringify([msg.cr, msg.pk]);
+    if (things === this.sentThings) { delete msg.cr; delete msg.pk; }
+    this.sentThings = things;
+    delete msg.ZZ; delete msg.BB;
     const base = JSON.stringify(msg);
+    const alive = [...this.players.values()].find((p) => !p.dead && !p.downed) || [...this.players.values()].find((p) => !p.dead);
     for (const p of this.players.values()) {
+      if (p.bot) continue;
+      // Only what could be on this player's screen: keeps updates small on the giant map.
+      const c = p.dead && alive ? alive : p;
+      const zs = ZZ.filter((z) => Math.abs(z[2] - c.x) < 2000 && Math.abs(z[3] - c.y) < 1300);
+      const bs = BB.filter((b) => Math.abs(b[0] - c.x) < 2000 && Math.abs(b[1] - c.y) < 1300);
+      // Each player only sees the passcode written on keys they carry.
       const mine = this.keys.filter((k) => k.carrier === p.id && !k.entered).map((k) => ({ code: k.code, o: k.owner }));
-      if (mine.length === 0) send(p.ws, base);
-      else send(p.ws, base.slice(0, -1) + ',"myCodes":' + JSON.stringify(mine) + '}');
+      send(p.ws, base.slice(0, -1) + ',"z":' + JSON.stringify(zs) + ',"b":' + JSON.stringify(bs)
+        + (mine.length ? ',"myCodes":' + JSON.stringify(mine) : '') + '}');
     }
   }
 }

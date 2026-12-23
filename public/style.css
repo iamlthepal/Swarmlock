@@ -81,8 +81,78 @@ button.ghost { background: transparent; border-color: transparent; color: #9aa59
 #modeRow .mode span { font-size: 11px; font-weight: 400; color: #9aa596; line-height: 1.3; }
 #modeRow .mode.on { opacity: 1; outline: 2px solid #76ff03; background: #24331f; }
 #modeRow .mode:disabled { cursor: default; }
-#botsBtn { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; margin: 0 0 12px; text-align: left; }
-#botsBtn span { font-size: 11px; font-weight: 400; color: #9aa596; }
-#botsBtn.on { outline: 2px solid #76ff03; background: #24331f; }
-#botsBtn:disabled { cursor: default; opacity: .8; }
+.bots { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; margin: 0 0 12px; text-align: left; }
+.bots span { font-size: 11px; font-weight: 400; color: #9aa596; }
+.bots.on { outline: 2px solid #76ff03; background: #24331f; }
+.bots:disabled { cursor: default; opacity: .8; }
 #plist li.botslot { color: #9ccc65; font-style: italic; }
+
+/* ten players and the extra buttons still fit on a laptop screen */
+#lobby .panel { max-height: 96vh; overflow-y: auto; width: min(560px, 94vw); padding: 20px 28px; }
+#lobby #codeBig { font-size: 44px; margin: 0 0 8px; }
+#plist { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 0; }
+#plist li { margin: 0; padding: 7px 10px; min-width: 0; font-size: 14px; }
+#plist li[title] { cursor: pointer; }
+#plist li.talking { outline: 2px solid #76ff03; }
+#plist li.talking::after { content: '🔊'; margin-left: auto; }
+#plist li.muted { opacity: .5; }
+#plist li.muted::after { content: '🔇'; margin-left: auto; }
+
+/* crate and skill choices: near the bottom, never covering the middle of the fight */
+#lootpick { position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%); z-index: 4; padding: 10px 14px 8px; text-align: center;
+  background: rgba(16,20,17,.86); border: 2px solid #c9a227; border-radius: 12px; }
+#lootpick .pp-title { color: #ffd54f; margin-bottom: 8px; font-size: 13px; }
+#lootpick.skill { border-color: #b388ff; }
+#lootpick.skill .pp-title { color: #d1c4e9; }
+#lpCards { display: flex; gap: 8px; }
+#lpCards button { width: 158px; min-height: 84px; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; background: rgba(36,48,31,.92); }
+#lpCards .k { font-size: 11px; color: #9aa596; }
+#lpCards .n { font-size: 14px; font-weight: 800; color: #ffd54f; }
+#lpCards .d { font-size: 12px; font-weight: 400; color: #dfe6dc; line-height: 1.3; }
+#lpCards button.sel, #lpCards button:hover { outline: 2px solid #76ff03; }
+#lpCards.done button:not(.taken) { opacity: .3; }
+#lpCards.done .taken { outline: 3px solid #ffd54f; }
+.lp-time { height: 4px; margin: 8px 0 4px; background: rgba(255,255,255,.12); }
+#lpBar { height: 100%; background: #ffd54f; }
+@media (max-width: 760px) { #lpCards button { width: 23vw; } #lpCards .d { display: none; } }
+
+#settings { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 8; background: rgba(0,0,0,.6); }
+.st { width: min(680px, 95vw); max-height: 92vh; display: flex; flex-direction: column; padding: 20px 24px; background: #161b17; border: 2px solid #4a5a44; border-radius: 14px; text-align: center; }
+.st-tabs { display: flex; gap: 8px; margin: 12px 0; }
+.st-tabs button { flex: 1; }
+.st button.on { outline: 2px solid #76ff03; background: #2c4323; }
+.st button:focus-visible, .st input:focus-visible { outline: 3px solid #ffd54f; }
+.st-body { overflow-y: auto; text-align: left; padding: 2px 6px; }
+.st-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #263122; }
+.st-l { flex: 1; min-width: 0; font-weight: 700; font-size: 14px; }
+.st-l span { display: block; font-size: 12px; font-weight: 400; color: #8d988a; }
+.st-row button { padding: 7px 12px; font-size: 13px; }
+.st-opts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.st-row input[type=range] { width: 220px; margin: 0; padding: 0; accent-color: #8bc34a; }
+.st-v { width: 48px; text-align: right; font-size: 13px; }
+.st-k { width: 140px; text-align: center; font-size: 13px; }
+.st-foot { padding-top: 12px; }
+
+/* the shoulder cannon's own skill tree: the game keeps running behind it */
+#tree { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: min(700px, 94vw); padding: 14px 18px; text-align: center;
+  background: rgba(12,18,24,.93); border: 2px solid #40c4ff; border-radius: 14px; }
+#tree h3 { margin: 0 0 2px; color: #80d8ff; letter-spacing: 1px; }
+.tr-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 12px 0 10px; }
+.tr-col > b { display: block; margin-bottom: 8px; font-size: 13px; color: #cfe8f5; }
+.tr-n { display: block; width: 100%; padding: 8px 6px; margin: 0; font-size: 13px; line-height: 1.3; background: #1a242c; border: 2px solid #2c3a44; color: #8ea0ab; border-radius: 9px; }
+.tr-n + .tr-n { margin-top: 14px; position: relative; }
+.tr-n + .tr-n::before { content: ''; position: absolute; left: 50%; top: -16px; width: 3px; height: 14px; background: #2c3a44; }
+.tr-n span { display: block; font-size: 11px; font-weight: 400; }
+.tr-n.have { background: #12435c; border-color: #40c4ff; color: #fff; }
+.tr-n.have + .tr-n::before { background: #40c4ff; }
+.tr-n.next { color: #dfe9ef; }
+.tr-n.can { border-color: #ffd54f; color: #fff; cursor: pointer; }
+.tr-n.sel { outline: 3px solid #76ff03; }
+@media (max-width: 640px) { .tr-n span { display: none; } }
+#lobby .panel { padding: 14px 24px; scrollbar-color: #4a5a44 transparent; }
+#lobby #codeBig { font-size: 38px; margin: 0 0 4px; }
+#lobby .bots { padding: 8px 12px; margin: 6px 0; }
+#lobby .bots b { white-space: nowrap; font-size: 13px; }
+#lobby .modes button, #lobby .mode { padding: 8px 12px; }
+#plist { gap: 4px; margin: 8px 0; }
+#plist li { padding: 4px 9px; font-size: 13px; }

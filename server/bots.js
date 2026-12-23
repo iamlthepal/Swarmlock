@@ -23,7 +23,7 @@ function grid(room) {
 }
 
 // Distances from the goal cell to every reachable cell (breadth-first).
-function buildField(room, tx, ty) {
+export function buildField(room, tx, ty) {
   const { CELL, GW, GH, blocked } = grid(room);
   const dist = new Int32Array(GW * GH).fill(-1);
   const q = new Int32Array(GW * GH);
@@ -34,6 +34,8 @@ function buildField(room, tx, ty) {
   while (head < tail) {
     const idx = q[head++];
     const x = idx % GW, y = (idx / GW) | 0, d = dist[idx] + 1;
+    const up = room.links && room.links.get(idx);   // stairs
+    if (up) for (const n of up) if (dist[n] === -1) { dist[n] = d; q[tail++] = n; }
     if (x > 0 && dist[idx - 1] === -1 && !blocked[idx - 1]) { dist[idx - 1] = d; q[tail++] = idx - 1; }
     if (x < GW - 1 && dist[idx + 1] === -1 && !blocked[idx + 1]) { dist[idx + 1] = d; q[tail++] = idx + 1; }
     if (y > 0 && dist[idx - GW] === -1 && !blocked[idx - GW]) { dist[idx - GW] = d; q[tail++] = idx - GW; }
@@ -43,12 +45,12 @@ function buildField(room, tx, ty) {
 }
 
 // Direction to walk to follow the field downhill toward its goal.
-function stepDir(room, field, p, goal) {
+export function stepDir(room, field, p, goal) {
   const { CELL, GW, GH, blocked } = grid(room);
   const gx = Math.max(0, Math.min(GW - 1, Math.floor(p.x / CELL)));
   const gy = Math.max(0, Math.min(GH - 1, Math.floor(p.y / CELL)));
   const here = field[gy * GW + gx];
-  if (here !== -1 && here <= 2) {
+  if (here !== -1 && here <= 2 && Math.hypot(goal.x - p.x, goal.y - p.y) < 120) {
     const l = Math.hypot(goal.x - p.x, goal.y - p.y) || 1;
     return { x: (goal.x - p.x) / l, y: (goal.y - p.y) / l };
   }
@@ -101,14 +103,17 @@ function look(room, p, b) {
   const sees = (o) => d2(p, o) < SIGHT * SIGHT && lineClear(room, p.x, p.y, o.x, o.y);
   for (const k of room.keys) {
     const id = 'k' + k.id;
-    if (k.entered || k.eaten || k.carrier !== null) { b.mem.delete(id); continue; }
+    if (k.entered || k.eaten || k.hid || k.carrier !== null) { b.mem.delete(id); continue; }
     if (sees(k)) b.mem.set(id, { kind: 'key', ref: k, x: k.x, y: k.y });
   }
   for (const c of room.crates) if (sees(c)) b.mem.set('c' + c.id, { kind: 'crate', ref: c, x: c.x, y: c.y });
   for (const k of room.pickups) if (sees(k)) b.mem.set('p' + k.id, { kind: k.kind, ref: k, x: k.x, y: k.y });
+  const sw = room.power;
+  if (sw && sw.t <= 0 && !sw.fuse && !sw.batt && sees(sw)) b.mem.set('sw', { kind: 'switch', ref: sw, x: sw.x, y: sw.y });
   // forget things that are gone (taken, opened) or not where we remember them
   for (const [id, m] of b.mem) {
-    const list = m.kind === 'key' ? room.keys : m.kind === 'crate' ? room.crates : room.pickups;
+    const list = m.kind === 'key' ? room.keys : m.kind === 'crate' ? room.crates
+      : m.kind === 'switch' ? (sw.t <= 0 && !sw.fuse && !sw.batt ? [sw] : []) : room.pickups;
     if (!list.includes(m.ref)) { b.mem.delete(id); continue; }
     if (m.kind === 'key' && (m.ref.x !== m.x || m.ref.y !== m.y) && d2(p, m) < 60 * 60) b.mem.delete(id);
   }
@@ -117,12 +122,19 @@ function look(room, p, b) {
 function exploreGoal(room, p, b) {
   const ew = Math.ceil(room.w / EX), eh = Math.ceil(room.h / EX);
   const maxX = room.gateX - 40;   // the area past the gate isn't worth exploring
+  // Spread out: each bot leans toward its own direction and away from where others already are.
+  const lean = (p.id * 2.4) % (Math.PI * 2), lx = Math.cos(lean), ly = Math.sin(lean);
+  const others = [...room.players.values()].filter((o) => o !== p && !o.dead && !o.escaped);
   let best = null, bd = Infinity;
   for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
     if (b.explored[y * ew + x]) continue;
     const gx = (x + 0.5) * EX, gy = (y + 0.5) * EX;
     if (gx > maxX) continue;
-    const d = Math.hypot(gx - p.x, gy - p.y) + (b.goal && b.goalKind === 'explore' && b.goal.x === gx && b.goal.y === gy ? -150 : 0);
+    const cell = Math.min(room.gh - 1, Math.floor(gy / room.cell)) * room.gw + Math.min(room.gw - 1, Math.floor(gx / room.cell));
+    if (room.reach && room.reach[cell] === -1) continue;   // solid ground, or inside a wall
+    let crowd = 0;
+    for (const o of others) if ((o.x - gx) ** 2 + (o.y - gy) ** 2 < 700 * 700) crowd += 500;
+    const d = Math.hypot(gx - p.x, gy - p.y) + crowd - ((gx - p.x) * lx + (gy - p.y) * ly) * 0.35 + (b.goal && b.goalKind === 'explore' && b.goal.x === gx && b.goal.y === gy ? -150 : 0);
     if (d < bd) { bd = d; best = { x: gx, y: gy }; }
   }
   if (!best) { b.explored.fill(0); return { x: p.x, y: p.y }; }   // seen it all: start over
@@ -182,23 +194,14 @@ function chooseGoal(room, p, b, threat) {
     else if (m.kind === 'battery') want = p.battery < 60 ? 2 : 0;
     else if (m.kind === 'ammo') want = p.special ? 1 : 0;
     else if (m.kind === 'armor') want = p.armor < 50 ? 1.5 : 0;
-    else if (m.kind === 'crate') want = threat ? 0 : 1;
+    else if (m.kind === 'crate' || m.kind === 'switch') want = threat ? 0 : 1;
     else if (m.kind !== 'beam') want = p.special ? 0.6 : 1.5;   // weapons
     if (!want) continue;
     const d = Math.hypot(m.x - p.x, m.y - p.y) / want;
     if (d < bd && d < 700) { bd = d; best = m; }
   }
-  if (best) return { kind: best.kind === 'crate' ? 'crate' : 'pickup', x: best.x, y: best.y, ref: best.ref };
-  // 7. Co-op with our key done: stick with a human teammate.
-  if (room.mode !== 'race' && mine && mine.entered) {
-    const human = players.filter((h) => !h.bot && !h.downed && !h.dead)
-      .sort((a, c) => d2(p, a) - d2(p, c))[0];
-    if (human) {
-      if (d2(p, human) < 170 * 170) return { kind: 'hold', x: p.x, y: p.y };
-      return { kind: 'follow', x: human.x, y: human.y };
-    }
-  }
-  // 8. Explore somewhere we haven't been.
+  if (best) return { kind: best.kind === 'crate' || best.kind === 'switch' ? 'crate' : 'pickup', x: best.x, y: best.y, ref: best.ref };
+  // 7. Otherwise go off alone and explore somewhere nobody has been. Bots don't tag along.
   const e = exploreGoal(room, p, b);
   return { kind: 'explore', x: e.x, y: e.y };
 }
@@ -271,6 +274,7 @@ export function updateBot(room, p) {
   if (b.jitT > 0) { b.jitT -= room.dt; mx = Math.cos(b.jitA); my = Math.sin(b.jitA); }
   const l = Math.hypot(mx, my);
   if (l > 0.01) { i.mx = mx / l; i.my = my / l; }
+  i.sprint = room.gateOpen || g.kind === 'revive' || (!!threat && Math.hypot(threat.x - p.x, threat.y - p.y) < 130);
 
   // --- interacting ---
   if (atGoal && (g.kind === 'revive' || g.kind === 'crate')) i.interact = true;
