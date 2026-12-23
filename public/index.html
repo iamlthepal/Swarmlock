@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swarmlock</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="menu" class="screen">
+    <div class="panel">
+      <h1>SWARM<span>LOCK</span></h1>
+      <p class="tag">Find your passcode key. Survive the swarm. Open the gate.</p>
+      <label>Your name <input id="name" maxlength="16" placeholder="Survivor" autocomplete="off"></label>
+      <button id="hostBtn" class="primary">Host a game</button>
+      <div class="or">or join a friend</div>
+      <div class="row">
+        <input id="codeInput" maxlength="5" placeholder="CODE" autocomplete="off">
+        <button id="joinBtn">Join</button>
+      </div>
+      <p id="menuErr" class="err"></p>
+      <p id="padMenuHint" class="small hidden"></p>
+      <div class="help">
+        <b>WASD</b> move &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> shoot &nbsp; <b>Q</b> swap weapon &nbsp; <b>F</b> flashlight on/off &nbsp; <b>G</b> / middle-click ping<br>
+        <b>E</b> revive teammate / open loot crate / use gate keypad &nbsp; <b>M</b> music on/off<br>
+        🎮 <b>Controller:</b> left stick move · right stick aim · <b>RT/R2</b> shoot · <b>A/✕</b> interact · <b>Y/△</b> swap · <b>LB/L1</b> flashlight · <b>D-pad ▲</b> ping · <b>A/✕</b> in menus to host
+      </div>
+    </div>
+  </div>
+
+  <div id="lobby" class="screen hidden">
+    <div class="panel">
+      <p class="label">LOBBY CODE</p>
+      <div id="codeBig">-----</div>
+      <button id="copyBtn">Copy invite link</button>
+      <p id="lanInfo" class="small"></p>
+      <p class="label">GAME MODE</p>
+      <div id="modeRow">
+        <button id="modeCoop" class="mode" data-mode="coop"><b>Co-op</b><span>Everyone finds their own key. Escape together, level after level.</span></button>
+        <button id="modeRace" class="mode" data-mode="race"><b>Last One Out</b><span>1 key for all players. First one out wins.</span></button>
+      </div>
+      <button id="botsBtn" class="bots"><b>BOTS: OFF</b><span>Turn on to fill empty slots with AI survivors</span></button>
+      <p id="modeHint" class="small hidden"></p>
+      <ul id="plist"></ul>
+      <button id="startBtn" class="primary">Start game</button>
+      <p id="waitMsg" class="small">Waiting for the host to start…</p>
+      <button id="leaveBtn" class="ghost">Leave lobby</button>
+    </div>
+  </div>
+
+  <div id="over" class="screen hidden">
+    <div class="panel">
+      <h2 id="overTitle">OVERRUN</h2>
+      <p id="overInfo"></p>
+      <table id="stats"></table>
+      <button id="againBtn" class="primary">Back to lobby</button>
+      <p id="overWait" class="small">Waiting for the host…</p>
+    </div>
+  </div>
+
+  <div id="codepick" class="hidden">
+    <div class="kp">
+      <div class="kp-title">JOIN A LOBBY</div>
+      <div id="cpSlots"></div>
+      <div id="cpHint" class="small"></div>
+    </div>
+  </div>
+
+  <div id="perkpick" class="hidden">
+    <div class="pp">
+      <div class="pp-title">LEVEL ESCAPED · PICK A PERK</div>
+      <div id="ppCards"></div>
+      <div id="ppHint" class="small"></div>
+    </div>
+  </div>
+
+  <div id="keypad" class="hidden">
+    <div class="kp">
+      <div class="kp-title">GATE KEYPAD</div>
+      <div id="kpDisplay">____</div>
+      <div id="kpHint" class="small"></div>
+      <div class="kp-grid">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="del">⌫</button><button data-k="0">0</button><button data-k="ok">OK</button>
+      </div>
+      <div class="small">Type the code · Enter to submit · Esc to close</div>
+    </div>
+  </div>
+
+  <script type="module" src="client.js"></script>
+</body>
+</html>
