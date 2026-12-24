@@ -1,11 +1,33 @@
 # Swarmlock
 
-Top-down zombie survival for 1–10 players, with two modes the host picks in the lobby:
+Co-op zombie survival in the dark. **Three squads. Three keys. Nobody leaves until everybody leaves.**
 
-- **Co-op:** everyone finds their own passcode key, enters it at the gate and escapes together, level after level.
-- **Last One Out:** there's 1 key for everyone. Whoever finds it can open the gate, and the first player through wins. The gate then stays open for 10 seconds so others can escape for 2nd, 3rd and so on. Players can't shoot each other. A knocked-down player drops the key, and anyone can revive them, rivals included. The race ends when the gate closes or when nobody left behind is still standing.
+Play it in a browser (top-down) or in the Windows 3D version (first person or overhead). Both connect to the same server, so browser and 3D players can share a lobby.
 
-Each player has their own passcode key somewhere on the map. Find it, read the 4-digit code, and type it into the gate keypad. When every code is in, the gate opens. Get the whole team through to escape to the next area.
+There are two modes, and the host picks one in the lobby:
+
+- **Co-op (1 to 9 players):** up to three squads of 3. Each squad finds its own key and enters its code at the gate, then everyone still alive escapes together, level after level.
+- **Last One Out (up to 10 players):** there's 1 key for everyone. Whoever finds it can open the gate, and the first player through wins. The gate then stays open for 10 seconds so others can escape for 2nd, 3rd and so on. Players can't shoot each other. A knocked-down player drops the key, and anyone can revive them, rivals included. The race ends when the gate closes or when nobody left behind is still standing.
+
+## Download the 3D version (Windows)
+1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (266 MB). While this repo is private, you need to be signed in to GitHub and invited.
+2. Run it, click **Install**, then **Play**. It isn't signed, so Windows may warn you: click **More info**, then **Run anyway**.
+3. Enter the 5-letter code from the host. The host's server has to be running.
+
+To update, download the setup file again and run it. **Voice chat only works in the browser version for now.**
+
+## What's new in v0.2.0
+- **Squad co-op:** pick red, blue or green in the lobby, with one key per squad playing.
+- **Three key challenges, shuffled every level:** one key is inside the boss, one is locked in a vault until the power is back on, and one is carried by the swarm.
+- **Growing horde:** every key entered brings more zombies and makes later swarms bigger.
+- **Carry downed teammates** to the gate. Their countdown runs at half speed while you do.
+- **Body-part hits (3D version):** headshots do about double damage, arm damage weakens a zombie's attacks, and leg damage makes it crawl.
+- **Reloads:** every gun except the crossbow has a magazine.
+- **Squad and public voice channels** in the browser version.
+- **3D version:** new flashlight lighting, zombie ragdolls, a zooming corner map, squad gloves and new boss models.
+
+## How a level works
+In co-op, each squad playing has one passcode key hidden on the map. Find it, read the 4-digit code, and type it into the gate keypad. When every squad's code is in, the gate opens. Get everyone still alive through it to reach the next area.
 
 Swarms come on a countdown. Clear a swarm and a cooldown starts before the next one. The longer you stay in one area, the bigger the swarms get and the shorter the cooldowns.
 
@@ -23,21 +45,23 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **WASD**: move
 - **Mouse**: aim
 - **Click**: shoot
-- **1–5**: pick a weapon (1 is the pistol). **Mouse wheel** or **Q**: next weapon
+- **1–5**: pick a weapon (1 is the pistol). **Mouse wheel** or **Q**: next weapon. **R**: reload
 - **G**: throw a shield dome, grenade or Molotov. **T**: switch between them
 - **Shift**: sprint
 - **F**: flashlight on/off
 - **C** or middle-click: ping
 - **X**: use a skill point. **B**: shoulder cannon skill tree
-- **V**: microphone on/off
+- **V**: talk to everyone. **H**: talk to your squad only (browser version). In the 3D version, **V** switches between first person and overhead
+- **Right click**: fire the railgun, once you've unlocked it
 - **Esc**: menu (graphics, brightness, sound, voice, key binding)
 - **E**: revive a downed teammate (hold), open a loot crate (hold), repair the fuse box (hold), break out of a hook (mash), use the gate keypad
-- **M**: music on/off
+- **Z**: pick up or put down a downed teammate
+- **M**: music on/off in the browser. In the 3D version, **M** opens the big map and **N** zooms the corner map
 
 **Controller (PS5, Xbox, or any standard gamepad):**
 - **Left stick**: move. A partial tilt walks slower.
 - **Right stick**: aim. With the right stick idle, you aim where you walk.
-- **RT/R2** (or RB/R1): shoot. **LT/L2**: throw. **D-pad ◀**: switch throwable
+- **RT/R2**: shoot. **RB/R1**: railgun. **LT/L2**: throw. **D-pad ◀**: switch throwable
 - **L3**: sprint. **R3**: microphone. **X/□**: use a skill point. **B/○**: shoulder cannon. **D-pad ▲**: ping. **Menu/Options**: menu
 - Every key and button can be changed in the menu.
 - **A/✕**: revive, open crates, use the keypad. In menus it hosts and starts the game.
@@ -48,21 +72,23 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Rumble:** when you're hit, explosions, the gate opening
 
 ## Systems
-- **Lobby:** the host shares a 5-letter code and starts the match. 10 players max, and nobody can join once the match has started.
+- **Lobby:** the host shares a 5-letter code and starts the match. Co-op holds 9 players and Last One Out holds 10. Nobody can join once the match has started.
+- **Squads (co-op):** pick red, blue or green in the lobby, 3 players each. Anyone who doesn't pick goes to the emptiest squad. There's one key per squad playing, so 3 friends in one squad look for 1 key.
 - **Perk picks (co-op):** after each escape, every survivor picks 1 of 3 random perks (click, 1/2/3, or D-pad + A/✕ on a controller). You have 20 seconds, then you get a random one. The next level starts as soon as everyone has picked, and bots pick instantly. Perks stack and last the whole run:
   - Fleet Foot (+10% speed), Hair Trigger (+10% fire rate), Hollow Points (+12% damage), Thick Skin (−10% damage taken) and Bloodthirst (+2 health per kill) stack up to ×3.
   - Suppressor (shots 30% quieter), Long Life (battery lasts 35% longer), Field Medic (revive 40% faster), Grit (bleed out 50% slower), Scavenger (crates open 50% faster, bigger pickup reach) and Second Wind (get up by yourself 4 s after going down, once per level per stack) stack up to ×2.
   - Riskier ones: Bloodrush (more XP in a crowd), On a Roll (a streak without being hit gives double damage), Last Stand (your gun keeps working for a few seconds when you go down) and Light Bearer (teammates near your light do more damage).
   - Your perks are listed bottom right.
-- **Bots:** the host can turn on **BOTS** in the lobby to fill empty slots, up to a team of 4. Bots play by the same rules as people:
+- **Bots:** the host can turn on **BOTS** in the lobby to fill empty spots. In co-op they fill every squad that has a real player in it up to 3. In Last One Out they fill the game up to 4 players. Bots play by the same rules as people:
   - They go off on their own instead of following you. Ping a key card and its bot (or the nearest one) goes to get it.
   - They explore to find their key (they don't know where it is), open crates, grab pickups and enter their code at the gate.
   - They only shoot zombies they can see, fight bosses from range, and revive anyone who goes down, rivals included.
   - In race mode they compete for the key too.
   - Bots count toward the swarm size, just like players. If every human leaves, the room closes.
 - **Pings:** press **C** or middle-click (D-pad ▲ on a controller) to mark a spot for the team. The ping snaps to what you point at: a key, crate, item, zombie, boss, downed teammate or the gate. Only things you've actually seen can be pinged, so pings can't reveal hidden keys. A downed player's ping calls for help. Pings show a label and distance, an arrow at the screen edge when off screen, and a dot on the minimap.
-- **Voice chat:** built in and off until you turn your mic on (lobby button or V). Everyone in the lobby hears you. Names light up when someone talks, clicking a name mutes them for you, and push-to-talk is in the menu.
-- **Keys:** one per player, color-coded, and only the owner can pick theirs up. If the owner is dead or has left, anyone can grab it.
+- **Voice chat (browser version):** built in and off until you turn your mic on (lobby button or V). Talk to everyone or only to your squad. Names light up when someone talks, clicking a name mutes them for you, and push-to-talk is in the menu.
+- **Keys (co-op):** one per squad, in the squad's color. Anyone in that squad can carry it. If the whole squad is dead, any other squad can take it.
+- **Growing horde (co-op):** each key entered sends extra zombies right away and makes every swarm 25% bigger.
 - **Passcodes:** each code is shown only to the player carrying that key.
 - **Points:** walker 10, runner 15, brute 50, boss 500. Each level is worth +25% more. Kill streaks (each kill within 2.5 s of your last) add +10% per kill, up to x2. When a boss dies, everyone else still in the fight gets half its points as a team bonus. Flame kills count for whoever lit the zombie. Your score shows in the top right and the team list, and the game-over screen ranks everyone by points with a team total.
 - **Darkness:** the world is nearly pitch black. You only see what your flashlight beam hits, plus a faint glow right around you. Gunfire, flames and burning zombies light things up for a moment, and boss attack warnings always show through the dark.
@@ -78,13 +104,13 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Battery:** drains while the light is on (about 5 minutes from full, and not at all while the map lights are on). Below 20% the beam dims and sputters, and at 0 it dies. Battery pickups give +50%, crates can give a full charge, and each new level starts you at 60% or more.
 - **Fuse box:** hidden on a wall, spitting sparks. It needs a fuse, and with two or more people also a car battery. Fit the parts, hold E to repair it, and the whole map lights up for 90 s. After that a new one breaks down somewhere else.
 - **Minimap (top right):** starts black and draws in the places you've walked. Items you spot (crates, med kits, ammo, armor, weapons, keys) get marked on it and listed under it until someone takes them. Teammates show as colored dots.
-- **Keys are hidden:** a key card can be out in the open, in a crate, carried by the swarm, or inside the boss. There's no arrow pointing to it until you're carrying it. Arrows then point to the keypad, to the boss if it ate your key, and to the exit once the gate is open.
-- **Map loot (rare, ~4% of crates, once per level):** shows the whole level on your minimap with every item and every key.
+- **Keys are hidden:** in co-op, one squad's key is inside the boss, one is locked in the vault until the fuse box is repaired, and one is carried by the swarm. They're shuffled every level. In Last One Out the key can also be out in the open or in a crate. Once you're carrying it, arrows point to the keypad, then to the exit once the gate is open.
+- **Map loot (about 1 in 5 crates, until you find one that level):** shows the whole level on your minimap with every item and every key.
 - **Loot crates:** hold E to open, then take 1 of 4: two guns, an upgrade with full ammo for your guns, or gear (armor, throwables, flashlight parts, battery, map). You have 20 seconds and the game keeps going. Better guns show up on later levels. Crate-only weapons: the flamethrower, dual pistols, dual SMGs, grenade launcher, tesla gun and minigun.
 - **Carrying weapons:** the pistol plus up to 4 guns. An empty gun is dropped. With full hands, press E on a gun to swap.
 - **Flashlight parts:** long-range light, wide lens, rear light and a chest light bar, for the whole run.
 - **XP and skill points:** kills give XP, up to ×3 with a crowd around you. Each level gives a skill point. Use it for a perk, or hold it for +50% XP each, but going down loses the ones you haven't used.
-- **Shoulder cannon:** everyone wears one and it aims and fires by itself. It starts as a weak pea shooter. Each XP level gives a cannon point for its own skill tree: a better pea shooter, a railgun blast every 15 seconds, or support skills.
+- **Shoulder cannon:** everyone wears one and it aims and fires by itself. It starts as a weak pea shooter. Each XP level gives a cannon point for its own skill tree: a better pea shooter, a railgun you fire yourself (it recharges in 15 seconds), or support skills.
 - **Overshield:** a rare drop that soaks up every hit until it's gone or 40 seconds pass.
 - **Throwables:** the shield dome keeps the dead out and bounces boss shots back. Grenades and Molotovs never hurt survivors.
 - **Green lights:** step into one and the dead can't find you for 30 seconds, except one or two. Then it goes out in a blast that burns the swarm around it. It's back after 90 seconds.
@@ -94,7 +120,8 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **The Colossus:** arrives with every 5th swarm of the run. It's huge, and it sprays acid that a shield dome throws back at it. Killing it gives 900 XP to everyone and a pile of loot.
 - **Progress:** upgrades stay with each player for the whole run.
 - **Armor:** soaks up 60% of each hit until it runs out.
-- **Getting downed:** you can still aim and shoot your pistol, and the dead pay you half as much attention, but a crowd biting you makes you bleed out faster. A teammate has 30 seconds to revive you (60 in the Dead City). If nobody does, you're dead until the team escapes the level.
+- **Getting downed:** you can still aim and shoot your pistol, and the dead pay you half as much attention, but a crowd biting you makes you bleed out faster. A teammate has 30 seconds to revive you (60 in the Dead City). If nobody does, you're dead until the next level. You come back with your XP, points and loot.
+- **Carrying (co-op):** press Z to carry a downed teammate. You walk at 65% speed, can't sprint and can only use the pistol. Their countdown runs at half speed.
 - **Game over:** when everyone is down.
 - **Music:** an original soundtrack generated live (`public/music.js`). It's slow and sparse while things are calm, and speeds up with more layers for each swarm, the gate opening and later levels.
 - **Zombies:** walkers, runners (fast) and brutes (tanky). They route around buildings using a flow field.
@@ -105,6 +132,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - `server/city.js`: builds the Dead City
 - `server/bots.js`: AI survivors
 - `public/voice.js`, `mic-worklet.js`: voice chat. `sounds.js`: gun sounds. `settings.js`: the menu
+- `download` branch: the Windows installer for the 3D version. Its Unity project isn't in this repo
 - `public/`: the browser client (canvas rendering, HUD, sound)
 
 ## Before releasing on Steam
