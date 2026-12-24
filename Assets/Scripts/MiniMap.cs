@@ -1,0 +1,42 @@
+using System.Collections.Generic; using UnityEngine;
+// The map: black at first. What you walk past or light up gets drawn in; a MAP found in a loot crate fills in the rest.
+public class MiniMap {
+    const float CELL = 10; J level; Texture2D tex; Color32[] full, shown; float[] known; int w, h; float next; public bool all, big; public int zoom; readonly float[] ray = new float[96];
+    public class Mark { public string kind; public Vector2 at; public Color c; public int owner; } public readonly Dictionary<string, Mark> seen = new Dictionary<string, Mark>(); readonly HashSet<string> live = new HashSet<string>(); readonly List<string> gone = new List<string>(); public float Known { get; private set; }
+    static Color32 C(string s) { ColorUtility.TryParseHtmlString(s, out var c); return c; }
+    static readonly Dictionary<string, string> Kinds = new Dictionary<string, string> { ["building"] = "#7d8792", ["car"] = "#59626d", ["crate"] = "#86704a", ["ward"] = "#a9b4af", ["bed"] = "#c9d1d4", ["cabinet"] = "#7f8b94", ["bwall"] = "#b3bbc3", ["void"] = "#000000", ["counter"] = "#b9b2a2", ["shelf"] = "#7b838b", ["table"] = "#a88a63", ["desk"] = "#a88a63", ["locker"] = "#5c7fa3", ["boiler"] = "#9a6243", ["train"] = "#8c939c", ["pillar"] = "#6a7078", ["bench"] = "#7a5838", ["turnstile"] = "#9aa0a6", ["tree"] = "#3f7a47", ["rock"] = "#73787c", ["log"] = "#7b5a3a" };
+    static readonly Dictionary<string, string> Rooms = new Dictionary<string, string> { ["hospital"] = "#23403c", ["police"] = "#22314f", ["school"] = "#44301f", ["market"] = "#264029", ["lot"] = "#30343a", ["basement"] = "#2c2d33", ["park"] = "#233a26" };
+    public static readonly Dictionary<string, (string name, Color c)> Items = new Dictionary<string, (string, Color)> { ["crate"] = ("Loot crate", C("#ffd34a")), ["med"] = ("Med kit", C("#ff6b6b")), ["ammo"] = ("Ammo", C("#ffca28")), ["armor"] = ("Armor", C("#90b4d0")), ["beam"] = ("Wide beam", C("#fff59d")), ["battery"] = ("Battery", C("#9dff4a")), ["switch"] = ("Fuse box", C("#ff5252")), ["totem"] = ("Green light", C("#69f078")), ["over"] = ("Overshield", C("#b388ff")), ["dome"] = ("Shield dome", C("#80d8ff")), ["frag"] = ("Grenade", C("#c5e1a5")), ["fire"] = ("Molotov", C("#ffab40")), ["fuse"] = ("Fuse", C("#ff8a65")), ["carbatt"] = ("Car battery", C("#ff8a65")), ["gate"] = ("Gate", C("#ff9a4a")) };
+    public void Load(J L) {
+        level = L; all = big = false; seen.Clear(); next = 0; Known = 0; w = Mathf.CeilToInt(L["w"].F / CELL); h = Mathf.CeilToInt(L["h"].F / CELL); full = new Color32[w * h]; shown = new Color32[w * h]; known = new float[w * h];
+        var ground = L["theme"].S == "forest" ? C("#1d2f20") : C("#2a2f35"); for (int i = 0; i < full.Length; i++) full[i] = ground;
+        foreach (var a in L["areas"].a ?? new List<J>()) Fill(a, Rooms.TryGetValue(a["k"].S, out var r) ? C(r) : C("#30343a")); foreach (var t in L["tracks"].a ?? new List<J>()) Fill(0, t.F - 44, L["gateX"].F, 88, C("#4a3f36")); Fill(L["exitZone"], C("#2f6b3c"));
+        foreach (var o in L["obstacles"].a) Fill(o, Kinds.TryGetValue(o["kind"].S, out var k) ? C(k) : C("#86704a")); foreach (var p in L["portals"].a ?? new List<J>()) Fill(p["x"].F - 10, p["y"].F - 10, p["w"].F + 20, p["h"].F + 20, C("#40c4ff")); foreach (var q in L["wall"].a) Fill(q, C("#b3bbc3")); Fill(L["door"], C("#ff7043")); var va = L["vault"]; if (va.o != null) { foreach (var q in World.VaultWalls(va)) Fill(q.x, q.y, q.width, q.height, C("#b3bbc3")); Fill(va["x"].F + 14, va["y"].F + va["h"].F - 14, va["w"].F - 28, 14, C(va["color"].S)); }
+        if (tex) Object.Destroy(tex); tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear }; tex.SetPixels32(shown); tex.Apply(false);
+    }
+    void Fill(J r, Color32 c) => Fill(r["x"].F, r["y"].F, r["w"].F, r["h"].F, c);
+    void Fill(float x, float y, float rw, float rh, Color32 c) { int x0 = Mathf.Max(0, Mathf.RoundToInt(x / CELL)), x1 = Mathf.Min(w, Mathf.Max(x0 + 1, Mathf.RoundToInt((x + rw) / CELL))), y0 = Mathf.Max(0, Mathf.RoundToInt(y / CELL)), y1 = Mathf.Min(h, Mathf.Max(y0 + 1, Mathf.RoundToInt((y + rh) / CELL))); for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) full[(h - 1 - j) * w + i] = c; }
+    public void Reveal() { all = true; next = 0; for (int i = 0; i < full.Length; i++) { known[i] = 1; shown[i] = full[i]; } Known = 1; if (tex) { tex.SetPixels32(shown); tex.Apply(false); } }
+    // at: your place in the world. facing: a level direction. lamp: how far the flashlight shows things, 0 when off.
+    public void Tick(Vector3 at, Vector3 facing, float lamp, float halfAngle, bool lit, Predict walls, J snap, J crates, J picks) {
+        if (level == null || Time.time < next) return; next = Time.time + .12f; float px = at.x / World.U, py = -at.z / World.U, room = lit ? 13 : 4.5f, far = 0;
+        for (int i = 0; i < ray.Length; i++) { float a = i * Mathf.PI * 2 / ray.Length; var d = new Vector3(Mathf.Cos(a), 0, -Mathf.Sin(a)); float r = lamp > 0 && Vector3.Angle(d, facing) < halfAngle ? Mathf.Max(room, lamp) : room; float hit = walls.Ray(at, d, r); ray[i] = (hit < r - .01f ? hit + 1.3f : r) / World.U; far = Mathf.Max(far, ray[i]); }
+        if (!all) {
+            int cx = Mathf.FloorToInt(px / CELL), cy = Mathf.FloorToInt(py / CELL), n = Mathf.CeilToInt(far / CELL) + 1; bool change = false;
+            for (int j = Mathf.Max(0, cy - n); j <= Mathf.Min(h - 1, cy + n); j++) for (int i = Mathf.Max(0, cx - n); i <= Mathf.Min(w - 1, cx + n); i++) {
+                float dx = (i + .5f) * CELL - px, dy = (j + .5f) * CELL - py, k = Mathf.Clamp01((Reach(dx, dy) - Mathf.Sqrt(dx * dx + dy * dy)) / 40); int q = (h - 1 - j) * w + i; if (k <= known[q] + .02f) continue; known[q] = k; var c = full[q]; c.a = (byte)(255 * k); shown[q] = c; change = true;
+            }
+            if (change) { tex.SetPixels32(shown); tex.Apply(false); int m = 0; for (int i = 0; i < known.Length; i += 7) if (known[i] > .5f) m++; Known = m * 7f / known.Length; }
+        }
+        live.Clear(); void See(string id, string kind, float x, float y, Color c, int owner = -1) { live.Add(id); if (seen.TryGetValue(id, out var o)) { o.at = new Vector2(x, y); return; } float dx = x - px, dy = y - py; if (all || Reach(dx, dy) >= Mathf.Sqrt(dx * dx + dy * dy) - 30) seen[id] = new Mark { kind = kind, at = new Vector2(x, y), c = c, owner = owner }; }
+        Color Ic(string k) => Items.TryGetValue(k, out var v) ? v.c : new Color(.6f, .8f, 1); See("gate", "gate", level["keypad"]["x"].F, level["keypad"]["y"].F, Ic("gate")); var pw = snap["pw"]; if (pw[2].F <= 0 && pw.Count > 0) See("sw", "switch", pw[0].F, pw[1].F, Ic("switch"));
+        foreach (var t in snap["tt"].a ?? new List<J>()) if (t[2].I != 2) See("t" + t[0].I + "," + t[1].I, "totem", t[0].F, t[1].F, Ic("totem")); foreach (var c in crates?.a ?? new List<J>()) See("c" + c[0].I, "crate", c[1].F, c[2].F, Ic("crate")); foreach (var p in picks?.a ?? new List<J>()) See("p" + p[0].I, p[1].S, p[2].F, p[3].F, Ic(p[1].S));
+        foreach (var k in snap["keys"].a ?? new List<J>()) { if (k["e"].B || k["eat"].B || k["h"].B || !k["cr"].IsNull) continue; See("k" + k["id"].I, "key", k["x"].F, k["y"].F, C(k["c"].S), k["sq"].I); }
+        gone.Clear(); foreach (var id in seen.Keys) if (!live.Contains(id)) gone.Add(id); foreach (var id in gone) seen.Remove(id);
+    }
+    float Reach(float dx, float dy) { float a = Mathf.Atan2(dy, dx) / (Mathf.PI * 2); a = (a - Mathf.Floor(a)) * ray.Length; int i = (int)a; return Mathf.Max(ray[i % ray.Length], ray[(i + 1) % ray.Length]); }
+    public bool Ready => tex; public Rect Floor(float y) { foreach (var f in level["floors"].a ?? new List<J>()) if (y >= f["y"].F - 20 && y <= f["y"].F + f["h"].F + 20) return new Rect(f["x"].F, f["y"].F, f["w"].F, f["h"].F); return new Rect(0, 0, level["w"].F, level["h"].F); }
+    // view: the part of the level to show, in level units
+    public void Paint(Rect at, Rect view, Rect floor) {
+        float W = w * CELL, H = h * CELL, k = at.width / view.width, x0 = Mathf.Max(floor.xMin, view.xMin), y0 = Mathf.Max(floor.yMin, view.yMin), x1 = Mathf.Min(floor.xMax, view.xMax), y1 = Mathf.Min(floor.yMax, view.yMax); if (x1 <= x0 || y1 <= y0) return; at = new Rect(at.x + (x0 - view.x) * k, at.y + (y0 - view.y) * k, (x1 - x0) * k, (y1 - y0) * k); view = new Rect(x0, y0, x1 - x0, y1 - y0); GUI.DrawTextureWithTexCoords(at, tex, new Rect(view.x / W, 1 - (view.y + view.height) / H, view.width / W, view.height / H)); }
+}

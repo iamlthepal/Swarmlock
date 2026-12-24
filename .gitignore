@@ -1,0 +1,18 @@
+# Unity rebuilds these
+/Library/
+/Logs/
+/Temp/
+/obj/
+/UserSettings/
+# Finished game, bundled server and installers (published on the "download" branch)
+/Build/
+/Server/
+*.exe
+*.zip
+# Server and browser game (published on the "main" branch)
+/swarmlock/
+__pycache__/
+*.pyc
+*.csproj
+*.sln
+*.slnx
