@@ -24,9 +24,9 @@
       <p id="menuErr" class="err"></p>
       <p id="padMenuHint" class="small hidden"></p>
       <div class="help">
-        <b>WASD</b> move &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> shoot &nbsp; <b>1–5</b> / <b>wheel</b> / <b>Q</b> weapons &nbsp; <b>G</b> throw shield / grenade / Molotov, <b>T</b> switch &nbsp; <b>F</b> flashlight on/off &nbsp; <b>C</b> / middle-click ping<br>
-        <b>E</b> revive / open crate / repair / keypad &nbsp; <b>Shift</b> sprint &nbsp; <b>V</b> voice chat &nbsp; <b>X</b> use a skill point &nbsp; <b>B</b> shoulder cannon skills &nbsp; <b>Esc</b> menu and settings<br>
-        🎮 <b>Controller:</b> left stick move · right stick aim · <b>RT/R2</b> shoot · <b>LT/L2</b> throw, <b>D-pad ◀</b> switch · <b>A/✕</b> interact · <b>Y/△</b> swap · <b>LB/L1</b> flashlight · <b>L3</b> sprint · <b>R3</b> voice · <b>D-pad ▲</b> ping · <b>Menu/Options</b> settings · <b>A/✕</b> in menus to host
+        <b>WASD</b> move &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> shoot &nbsp; <b>R</b> reload &nbsp; <b>Z</b> carry a downed teammate &nbsp; <b>Right click</b> railgun &nbsp; <b>1–5</b> / <b>wheel</b> / <b>Q</b> weapons &nbsp; <b>G</b> throw shield / grenade / Molotov, <b>T</b> switch &nbsp; <b>F</b> flashlight on/off &nbsp; <b>C</b> / middle-click ping<br>
+        <b>E</b> revive / open crate / repair / keypad &nbsp; <b>Shift</b> sprint &nbsp; <b>V</b> talk to everyone &nbsp; <b>H</b> talk to your squad &nbsp; <b>X</b> use a skill point &nbsp; <b>B</b> shoulder cannon skills &nbsp; <b>Esc</b> menu and settings<br>
+        🎮 <b>Controller:</b> left stick move · right stick aim · <b>RT/R2</b> shoot · <b>RB/R1</b> railgun · <b>LT/L2</b> throw, <b>D-pad ◀</b> switch · <b>A/✕</b> interact · <b>Y/△</b> swap · <b>LB/L1</b> flashlight · <b>L3</b> sprint · <b>R3</b> voice · <b>D-pad ▲</b> ping · <b>Menu/Options</b> settings · <b>A/✕</b> in menus to host
       </div>
     </div>
   </div>
@@ -40,9 +40,11 @@
       <button id="micBtn" class="bots"><b>🎤 VOICE CHAT: OFF</b><span></span></button>
       <p class="label">GAME MODE</p>
       <div id="modeRow">
-        <button id="modeCoop" class="mode" data-mode="coop"><b>Co-op</b><span>Everyone finds their own key. Escape together, level after level.</span></button>
+        <button id="modeCoop" class="mode" data-mode="coop"><b>Co-op</b><span>Up to 3 squads of 3. Each squad finds its key, then everyone escapes.</span></button>
         <button id="modeRace" class="mode" data-mode="race"><b>Last One Out</b><span>1 key for all players. First one out wins.</span></button>
       </div>
+      <div id="squadRow" class="hidden"></div>
+      <p id="squadNote" class="small"></p>
       <button id="mapBtn" class="bots"><b>FIRST MAP</b><span></span></button>
       <button id="botsBtn" class="bots"><b>BOTS: OFF</b><span>Turn on to fill empty slots with AI survivors</span></button>
       <p id="modeHint" class="small hidden"></p>

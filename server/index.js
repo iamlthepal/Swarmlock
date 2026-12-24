@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Room, MAX_PLAYERS } from './game.js';
+import { Room } from './game.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 // The game's address on the internet, if it has one. Invite links use it, and voice chat needs its https.
@@ -108,7 +108,7 @@ wss.on('connection', (ws) => {
       const r = rooms.get(code);
       if (!r) return error('No lobby found with that code.');
       if (r.state !== 'lobby') return error('That game has already started.');
-      if (r.players.size >= MAX_PLAYERS) return error(`That lobby is full (${MAX_PLAYERS}/${MAX_PLAYERS}).`);
+      if (r.players.size >= r.max) return error(`That lobby is full (${r.max}/${r.max}).`);
       room = r;
       player = r.addPlayer(ws, m.name);
       return;

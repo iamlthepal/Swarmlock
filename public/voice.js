@@ -2,8 +2,9 @@
 // compressed here, passed on by the game server to the rest of the lobby, and played
 // straight away on their side. Nothing is recorded or stored.
 //
-// Packet: [codec][counter][sound]. The server puts the speaker's id (2 bytes) in front.
-const OPUS = 1, ULAW = 2;
+// Packet: [codec][counter][sound]. The codec's top bit means "for my squad only": the server
+// then passes it to nobody else. The server puts the speaker's id (2 bytes) in front.
+const OPUS = 1, ULAW = 2, SQUAD = 0x80;
 const RATE = 48000, BLOCK = 1920;            // 40 ms
 const HANG = 450;                            // keep sending this long after you stop talking (ms)
 const LEAD = 0.1, MAX_LAG = 0.5;             // seconds of cushion / most delay allowed to build up
@@ -21,6 +22,7 @@ export class Voice {
     this.on = false;              // microphone open
     this.busy = false;
     this.ptt = false; this.held = false;   // push to talk
+    this.squad = false;           // who hears you: only your squad, or everyone
     this.volume = 1;
     this.muted = new Set();       // people this player chose not to hear
     this.peers = new Map();
@@ -85,25 +87,39 @@ export class Voice {
   }
   stop() { this.turn = (this.turn || 0) + 1; this.on = false; this.sending = false; this.level = 0; this.release(); }
 
+  // Each channel gets its own encoder, so nothing said to the squad can slip out to everyone.
+  setChannel(squad) {
+    if (this.squad === squad) return;
+    this.squad = squad; this.recent = []; this.sending = false; this.lastLoud = -1e9;
+    const old = this.enc;
+    if (old) { this.enc = this.newEncoder(this.cfg); old.flush().then(() => old.close()).catch(() => {}); }
+  }
+
   async makeEncoder() {
     this.enc = null;
     if (typeof AudioEncoder === 'undefined') return;
     const base = { codec: 'opus', sampleRate: RATE, numberOfChannels: 1, bitrate: 24000 };
     for (const cfg of [{ ...base, opus: { frameDuration: 40000, application: 'voip' } }, base]) {
       try { if (!(await AudioEncoder.isConfigSupported(cfg)).supported) continue; } catch { continue; }
-      const enc = new AudioEncoder({
-        output: (chunk) => {
-          const pkt = new Uint8Array(chunk.byteLength + 2);
-          pkt[0] = OPUS; pkt[1] = this.count++ & 255;
-          chunk.copyTo(pkt.subarray(2));
-          this.sendBytes(pkt);
-        },
-        error: () => { if (this.enc === enc) this.enc = null; },   // carries on with mu-law
-      });
-      enc.configure(cfg);
-      this.enc = enc;
+      this.cfg = cfg;
+      this.enc = this.newEncoder(cfg);
       return;
     }
+  }
+
+  newEncoder(cfg) {
+    const squad = this.squad;
+    const enc = new AudioEncoder({
+      output: (chunk) => {
+        const pkt = new Uint8Array(chunk.byteLength + 2);
+        pkt[0] = OPUS | (squad ? SQUAD : 0); pkt[1] = this.count++ & 255;
+        chunk.copyTo(pkt.subarray(2));
+        this.sendBytes(pkt);
+      },
+      error: () => { if (this.enc === enc) this.enc = null; },   // carries on with mu-law
+    });
+    enc.configure(cfg);
+    return enc;
   }
 
   block(pcm) {
@@ -133,7 +149,7 @@ export class Voice {
       return;
     }
     const n = BLOCK / 3, pkt = new Uint8Array(n + 2);
-    pkt[0] = ULAW; pkt[1] = this.count++ & 255;
+    pkt[0] = ULAW | (this.squad ? SQUAD : 0); pkt[1] = this.count++ & 255;
     for (let i = 0; i < n; i++) pkt[i + 2] = toUlaw((pcm[i * 3] + pcm[i * 3 + 1] + pcm[i * 3 + 2]) / 3);
     this.sendBytes(pkt);
   }
@@ -144,14 +160,15 @@ export class Voice {
     const id = new DataView(buf).getUint16(0), b = new Uint8Array(buf);
     let p = this.peers.get(id);
     if (!p) { p = { next: 0, last: 0, stamp: 0, dec: null, gain: null, heard: 0 }; this.peers.set(id, p); }
-    p.last = performance.now();
+    p.last = performance.now(); p.squad = !!(b[2] & SQUAD);
+    const codec = b[2] & ~SQUAD;
     if (!this.ctx || this.ctx.state !== 'running' || this.muted.has(id)) return;
     if (!p.gain) { p.gain = this.ctx.createGain(); p.gain.connect(this.out); }
-    if (b[2] === ULAW) {
+    if (codec === ULAW) {
       const pcm = new Float32Array(b.length - 4);
       for (let i = 0; i < pcm.length; i++) pcm[i] = fromUlaw(b[i + 4]);
       this.play(p, pcm, 16000);
-    } else if (b[2] === OPUS && typeof AudioDecoder !== 'undefined') {
+    } else if (codec === OPUS && typeof AudioDecoder !== 'undefined') {
       if (!p.dec || p.dec.state !== 'configured') {
         p.dec = new AudioDecoder({
           output: (d) => {
@@ -185,6 +202,7 @@ export class Voice {
     const p = this.peers.get(id & 0xffff);
     return !!p && !this.muted.has(id & 0xffff) && performance.now() - p.last < 260;
   }
+  toSquad(id, self) { return self ? this.squad : !!this.peers.get(id & 0xffff)?.squad; }
   isMuted(id) { return this.muted.has(id & 0xffff); }
   toggleMute(id) {
     id &= 0xffff;

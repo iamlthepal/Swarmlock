@@ -4,6 +4,19 @@ import { buildCity, CITY } from './city.js';
 // One Room per lobby code. Up to 10 players.
 
 export const MAX_PLAYERS = 10;
+// Co-op is played in squads. Each squad has one key, and only that squad can take it while anyone in it is alive.
+const SQUADS = [
+  { name: 'RED', color: '#ff5252', shades: ['#ff5252', '#ff8a80', '#d8433f'] },
+  { name: 'BLUE', color: '#40a9ff', shades: ['#40a9ff', '#8fd0ff', '#2f7fd0'] },
+  { name: 'GREEN', color: '#5fe07a', shades: ['#5fe07a', '#b2f2a5', '#35a853'] },
+];
+const SQUAD_SIZE = 3, COOP_MAX = SQUADS.length * SQUAD_SIZE;
+const CARRY_SPEED = 0.65, CARRY_BLEED = 0.5;   // carrying a downed teammate: how fast you walk, how fast they bleed
+const VAULT = 170, VAULT_WALL = 14;            // the locked room one key waits in, until the lights come on
+const SWARM_HP = 0.06;                         // zombies get this much more health with every swarm of the run
+const SWARM_MAX = 280;                         // most zombies in one swarm
+const FOLLOW_MAX = 40;                         // most zombies that follow the team into the next level (8 + 4 per player)
+const KEY_HORDE = 0.25;                        // each key entered makes every swarm this much bigger
 const TICK_RATE = 30;
 const DT = 1 / TICK_RATE;
 
@@ -45,6 +58,12 @@ const WEAPONS = {
   tesla: { dmg: 32, rate: 0.2, speed: 1300, spread: 0.02, pellets: 1, life: 0.4, pierce: 1, ammo: 90, kind: 3, chain: 3 },
   minigun: { dmg: 15, rate: 0.045, speed: 1100, spread: 0.1, pellets: 1, life: 0.75, pierce: 2, ammo: 450 },
 };
+// Magazines: how many shots before a reload, and how long that takes (seconds). The crossbow loads itself between shots.
+const MAGS = { pistol: [15, 1.3], smg: [32, 1.8], shotgun: [6, 2.6], rifle: [6, 2.1], dualp: [30, 2.2], dualsmg: [64, 2.6], flamer: [80, 2.6],
+  magnum: [6, 2.4], lmg: [100, 3.6], launcher: [6, 3], tesla: [30, 2.2], minigun: [150, 3.8] };
+const magSize = (p, type) => (MAGS[type] ? Math.round(MAGS[type][0] * (1 + 0.25 * ((p.up && p.up.mag) || 0))) : 0);
+// Where a shot lands: 0 body, 1 head, 2 arm, 3 leg. Enough arm hits and it can hardly claw; enough leg hits and it crawls.
+const PART_DMG = [1, 2.2, 0.8, 0.8], LIMB_BREAK = 0.4, CRAWL = 0.4;
 // Crates offer better guns as you go: each level, and every 3 crates you open on it, moves you up a tier.
 const CRATE_TIERS = [['smg', 'shotgun', 'magnum', 'crossbow', 'dualp'], ['rifle', 'lmg', 'dualsmg', 'flamer'], ['launcher', 'tesla', 'minigun']];
 const GUN_INFO = {
@@ -106,7 +125,7 @@ export const PERKS = {
 const PICK_TIME = 20;                // seconds to choose a perk
 const pk = (p, id) => (p.perks && p.perks[id]) || 0;
 
-const BOT_FILL = 4;                         // bots top the team up to this many players
+const BOT_FILL = 4;                         // Last One Out: bots top the game up to this many players
 const BOT_WS = { readyState: 0, send() {} }; // bots have no connection
 // Power switch: one lever hides on each map. Pulling it lights the whole map, then it moves.
 const POWER_TIME = 90;
@@ -134,7 +153,7 @@ const BOSSES = [
 // Every 5th swarm of the run brings the Colossus: huge, armoured, and it sprays acid.
 const BIG_EVERY = 5, BIG_R = 52, BIG_XP = 900;
 const THROW_MAX = { dome: 2, frag: 3, fire: 3 };
-const RAIL_EVERY = 15, RAIL_LOCK = 0.8, RAIL_SEE = 650, RAIL_REACH = 950, RAIL_DMG = 700, RAIL_BOSS = 170, RAIL_POP = 110, PEA_DMG = 3, PEA_GAP = 0.2, PEA_SEE = 420;
+const RAIL_EVERY = 15, RAIL_LOCK = 0.4, RAIL_CONE = 0.6, RAIL_SEE = 650, RAIL_REACH = 950, RAIL_DMG = 700, RAIL_BOSS = 170, RAIL_POP = 110, PEA_DMG = 3, PEA_GAP = 0.2, PEA_SEE = 420;
 const CANNON_MAX = 4;   // steps in each of the cannon's 3 branches: p.cn = [pea shooter, railgun, support] (named in client.js CANNON)   // shoulder railgun
 const OVER_MAX = 100, OVER_TIME = 40;   // overshield: soaks up everything until it's gone or runs out
 const TOTEM_R = 150, TOTEM_TIME = 30, TOTEM_BLAST = 430, TOTEM_REST = 90;   // green light: reach, seconds lit, blast reach, seconds until it's back
@@ -165,6 +184,7 @@ const WINDUP = { spray: 0.9, spit: 0.6, slam: 0.75, belch: 0.8, spawn: 1.0, char
 const MAX_UPGRADE = 5;
 const ARMOR_TIERS = [0, 50, 100, 150]; // max armor per tier
 const CRATE_OPEN_TIME = 1.2;
+const CRATE_REACH = 90;   // px; past 50 there must be nothing solid in between
 const UPGRADE_NAMES = { dmg: 'Damage', rate: 'Fire rate', mag: 'Magazine' };
 
 function weaponStats(p, wname) {
@@ -251,11 +271,13 @@ export class Room {
     this.nextId = 1;
     this.state = 'lobby'; // lobby | playing | intermission | gameover
     this.timer = null;
-    // 'coop': everyone finds their own key and escapes together, level after level.
+    // 'coop': up to 3 squads of 3; each finds its own key, and everyone escapes together, level after level.
     // 'race' (Last One Out): one key for everyone; first player through the gate wins.
     this.mode = 'coop';
-    // Bots fill empty slots (up to BOT_FILL players) when the host turns them on.
+    // When the host turns bots on: in co-op they fill every squad that has a real player in it, in Last One Out they fill up to BOT_FILL.
     this.bots = false;
+    // Which cameras the 3D game may use: 'any', 'first' (person) or 'top' (down). The browser is always top-down.
+    this.view = 'any';
     // grid info the bots use for pathfinding
     this.cell = CELL; this.dt = DT;
     this.firstMap = THEMES[0];   // the host picks which map a run starts on
@@ -269,7 +291,8 @@ export class Room {
     this.flow = null; this.flowQ = null;
   }
 
-  // Voice chat: pass one small sound packet on to everyone else. Nothing is stored.
+  // Voice chat: pass one small sound packet on to everyone else, or only to the speaker's squad when
+  // the top bit of the first byte is set. Nothing is stored.
   voice(p, data) {
     if (data.length < 2 || data.length > 1200) return;
     const now = Date.now();
@@ -277,24 +300,27 @@ export class Room {
     p.vLast = now;
     if (p.vTokens < 1) return;
     p.vTokens--;
+    const squadOf = (q) => (this.mode !== 'coop' ? -1 : this.state === 'lobby' ? q.pick : q.sq);
+    const only = data[0] & 0x80 ? squadOf(p) : null;
+    if (only !== null && !(only >= 0)) return;   // no squad to talk to: never pass it on to everyone instead
     const out = Buffer.allocUnsafe(data.length + 2);
     out.writeUInt16BE(p.id & 0xffff, 0);
     data.copy(out, 2);
     // someone on a slow connection misses words rather than falling further and further behind
-    for (const q of this.players.values()) if (q !== p && q.ws.readyState === 1 && q.ws.bufferedAmount < 48000) q.ws.send(out);
+    for (const q of this.players.values()) if (q !== p && (only === null || squadOf(q) === only) && q.ws.readyState === 1 && q.ws.bufferedAmount < 48000) q.ws.send(out);
   }
 
   humans() { return [...this.players.values()].filter((p) => !p.bot); }
 
-  addBots() {
+  addBots(count, pick = -1) {
     const used = new Set([...this.players.values()].map((p) => p.name));
     const names = BOT_NAMES.filter((n) => !used.has(n + ' (bot)'));
-    while (this.players.size < BOT_FILL) {
+    for (; count > 0 && this.players.size < this.max; count--) {
       const id = this.nextId++;
       const taken = new Set([...this.players.values()].map((p) => p.color));
       const color = COLORS.find((c) => !taken.has(c)) || COLORS[0];
       const name = (names.splice(Math.floor(Math.random() * names.length), 1)[0] || 'Bot ' + id) + ' (bot)';
-      this.players.set(id, { id, ws: BOT_WS, name, color, input: {}, bot: makeBotState() });
+      this.players.set(id, { id, ws: BOT_WS, name, color, home: color, pick, sq: pick, input: {}, bot: makeBotState() });
     }
   }
 
@@ -302,12 +328,113 @@ export class Room {
     for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id);
   }
 
+  get max() { return this.mode === 'coop' ? COOP_MAX : MAX_PLAYERS; }
+
+  // ----- squads -----
+  inSquad(s) { return [...this.players.values()].filter((p) => p.sq === s); }
+  squadAlive(s) { return this.inSquad(s).some((p) => !p.dead); }
+  keyOf(p) { return this.mode === 'race' ? this.keys[0] : this.keys.find((k) => k.sq === p.sq); }
+  mayTake(p, key) { return key.sq < 0 || key.sq === p.sq || !this.squadAlive(key.sq); }
+  keyName(key) { return key.sq < 0 ? 'THE' : `${SQUADS[key.sq].name} SQUAD'S`; }
+
+  // Players keep the squad they picked; everyone else goes to the emptiest one.
+  seats() {
+    const people = this.humans(), n = SQUADS.map((_, s) => people.filter((p) => p.pick === s).length);
+    return people.map((p) => {
+      if (this.mode !== 'coop') return -1;
+      if (p.pick >= 0) return p.pick;
+      const s = n.indexOf(Math.min(...n));
+      n[s]++;
+      return s;
+    });
+  }
+
+  // How many bots each squad gets: only squads with a real player in them, filled to 3. Last One Out has no squads.
+  botPlan() {
+    const seats = this.seats();
+    if (this.mode !== 'coop') return [Math.max(0, BOT_FILL - seats.length)];
+    return SQUADS.map((_, s) => { const n = seats.filter((q) => q === s).length; return n ? Math.max(0, SQUAD_SIZE - n) : 0; });
+  }
+
+  makeSquads() {
+    const people = this.humans(), seats = this.seats();
+    people.forEach((p, i) => { p.home ??= p.color; p.sq = seats[i]; });
+    if (this.bots) this.botPlan().forEach((n, s) => this.addBots(n, this.mode === 'coop' ? s : -1));
+    for (const p of this.players.values()) p.color = p.sq < 0 ? p.home : SQUADS[p.sq].shades[this.inSquad(p.sq).indexOf(p) % SQUAD_SIZE];
+  }
+
+  squadLost(s) {
+    const key = this.keys.find((k) => k.sq === s && !k.entered);
+    if (this.mode !== 'coop' || s < 0 || !key || this.squadAlive(s)) return;
+    this.fxMsg(`${SQUADS[s].name} SQUAD IS WIPED OUT. Any squad can take their key now!`);
+  }
+
+  // ----- carrying a downed teammate -----
+  carry(p) {
+    if (p.carry) { this.putDown(p); return; }
+    if (this.mode === 'race' || p.downed || p.dead || p.hook) return;
+    const d = [...this.players.values()].filter((q) => q.downed && !q.by && dist2(p.x, p.y, q.x, q.y) < 60 * 60)
+      .sort((a, b) => dist2(p.x, p.y, a.x, a.y) - dist2(p.x, p.y, b.x, b.y))[0];
+    if (!d) return;
+    p.carry = d.id; d.by = p.id; p.weapon = 'pistol'; p.rl = null; p.openT = 0; p.openId = null;
+    this.fx.push({ k: 'carry', id: p.id, on: d.id, x: r1(p.x), y: r1(p.y) });
+    this.fxMsg(`${p.name} is carrying ${d.name}`);
+  }
+
+  putDown(p) {
+    const d = this.players.get(p.carry);
+    p.carry = 0;
+    if (p.special) p.weapon = p.special.type;
+    if (!d) return;
+    d.by = 0;
+    for (const s of this.solids) pushOutRect(d, PLAYER_R, s);
+  }
+
+  updateCarry() {
+    for (const p of this.players.values()) {
+      if (!p.carry) continue;
+      const d = this.players.get(p.carry);
+      if (!d || !d.downed || p.downed || p.dead || p.hook) { this.putDown(p); continue; }
+      p.weapon = 'pistol';
+      d.x = p.x - Math.cos(p.aim) * 12; d.y = p.y - Math.sin(p.aim) * 12;
+    }
+  }
+
+  // ----- the vault: a steel room that opens for good the first time the map's lights come on -----
+  placeVault() {
+    const h = VAULT / 2;
+    for (let t = 0; t < 400; t++) {
+      const room = t < 200 ? 60 : 32, c = this.freePoint(600, [...this.players.values()].map((p) => p.start), 600);
+      const box = { x: c.x - h - room, y: c.y - h - room, w: VAULT + 2 * room, h: VAULT + 2 * room };
+      const hits = (o) => o.x < box.x + box.w && o.x + o.w > box.x && o.y < box.y + box.h && o.y + o.h > box.y;
+      if (box.x < 40 || box.y < 40 || box.x + box.w > this.gateX - 60 || box.y + box.h > this.h - 40) continue;
+      if (this.mega && box.y + box.h > CITY.streetH - 40) continue;
+      // never on top of something you need
+      if ([...this.crates, ...this.pickups, this.power].some((o) => hits({ x: o.x - 20, y: o.y - 20, w: 40, h: 40 }))) continue;
+      if (this.solids.some(hits) || this.portals.some(hits) || dist2(c.x, c.y, this.keypad.x, this.keypad.y) < 400 * 400) continue;
+      const x = c.x - h, y = c.y - h, w = VAULT_WALL;
+      this.vault = { x, y, w: VAULT, h: VAULT, open: false, door: { x: x + w, y: y + VAULT - w, w: VAULT - 2 * w, h: w },
+        walls: [{ x, y, w: VAULT, h: w }, { x, y: y + w, w, h: VAULT - w }, { x: x + VAULT - w, y: y + w, w, h: VAULT - w }] };
+      this.rebuildSolids();
+      return true;
+    }
+    return false;
+  }
+
+  openVault() {
+    const v = this.vault;
+    v.open = true;
+    this.rebuildSolids(); this.computeFlow();
+    this.fx.push({ k: 'vault', x: r1(v.x + v.w / 2), y: r1(v.y + v.h) });
+    for (const k of this.keys) if (k.hid === 'vault') { k.hid = null; k.x = r1(v.x + v.w / 2); k.y = r1(v.y + v.h / 2); this.fxMsg(`THE VAULT IS OPEN! ${this.keyName(k)} key is inside`); }
+  }
+
   // ----- lobby -----
   addPlayer(ws, name) {
     const id = this.nextId++;
     const used = new Set([...this.players.values()].map((p) => p.color));
     const color = COLORS.find((c) => !used.has(c)) || COLORS[0];
-    const p = { id, ws, name: cleanName(name, id), color, input: {} };
+    const p = { id, ws, name: cleanName(name, id), color, home: color, pick: -1, sq: -1, input: {} };
     this.players.set(id, p);
     if (this.hostId === null) this.hostId = id;
     send(ws, { t: 'joined', code: this.code, you: id });
@@ -318,7 +445,7 @@ export class Room {
   removePlayer(p) {
     if (!this.players.has(p.id)) return;
     this.players.delete(p.id);
-    if (this.state === 'playing') this.dropParts(p);
+    if (this.state === 'playing') { this.dropParts(p); if (p.carry) this.putDown(p); if (p.by) { const c = this.players.get(p.by); if (c) this.putDown(c); } }
     if (this.hostId === p.id) {
       const next = this.humans()[0];
       this.hostId = next ? next.id : null;
@@ -332,7 +459,7 @@ export class Room {
     else {
       // A missing player's key can now be picked up by anyone.
       this.fxMsg(`${p.name} left the game`);
-      if (this.state === 'playing') this.checkGameOver();
+      if (this.state === 'playing') { this.squadLost(p.sq); this.checkGameOver(); }
       this.broadcast({ t: 'host', hostId: this.hostId });
     }
   }
@@ -342,12 +469,13 @@ export class Room {
       t: 'lobby',
       code: this.code,
       hostId: this.hostId,
-      max: MAX_PLAYERS,
+      max: this.max, squads: this.mode === 'coop' ? SQUADS.map((q) => ({ name: q.name, color: q.color, size: SQUAD_SIZE })) : [],
       mode: this.mode,
       bots: this.bots,
-      botFill: BOT_FILL,
+      botFill: BOT_FILL, botPlan: this.bots ? this.botPlan() : [],
+      view: this.view,
       map: { id: this.firstMap, name: THEME_NAMES[this.firstMap] },
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, sq: p.pick })),
     });
   }
 
@@ -363,6 +491,7 @@ export class Room {
         i.up = !!m.up; i.down = !!m.down; i.left = !!m.left; i.right = !!m.right;
         i.shoot = !!m.shoot; i.interact = !!m.interact; i.sprint = !!m.sprint;
         if (Number.isFinite(m.aim)) i.aim = m.aim;
+        i.part = m.part === 1 || m.part === 2 || m.part === 3 ? m.part : 0; i.on = Number.isFinite(m.on) ? m.on : 0;
         i.mx = Number.isFinite(m.mx) ? clamp(m.mx, -1, 1) : 0;
         i.my = Number.isFinite(m.my) ? clamp(m.my, -1, 1) : 0;
         break;
@@ -374,11 +503,25 @@ export class Room {
           this.holdGun(p, (all.indexOf(p.weapon) + (m.d === -1 ? all.length - 1 : 1)) % all.length);
         }
         break;
+      case 'squad':
+        // lobby: pick a squad with room in it, or -1 to be placed automatically
+        if (this.state === 'lobby' && this.mode === 'coop' && [-1, 0, 1, 2].includes(m.s)
+          && (m.s < 0 || [...this.players.values()].filter((q) => q !== p && q.pick === m.s).length < SQUAD_SIZE)) { p.pick = m.s; this.broadcastLobby(); }
+        break;
+      case 'carry':
+        if (this.state === 'playing') this.carry(p);
+        break;
+      case 'reload':
+        if (this.state === 'playing') this.reload(p);
+        break;
       case 'throw':
         if (this.state === 'playing') this.throwItem(p, m);
         break;
       case 'cannon':
         if (this.state === 'playing') this.growCannon(p, m.b);
+        break;
+      case 'rail':
+        if (this.state === 'playing') this.lockRail(p);
         break;
       case 'nextThrow':
         if (this.state === 'playing') this.nextThrow(p);
@@ -411,6 +554,7 @@ export class Room {
         break;
       case 'mode':
         if (p.id === this.hostId && this.state === 'lobby' && (m.mode === 'coop' || m.mode === 'race')) {
+          if (m.mode === 'coop' && this.players.size > COOP_MAX) { send(p.ws, { t: 'note', msg: `Co-op is for up to ${COOP_MAX} players.` }); break; }
           this.mode = m.mode;
           this.broadcastLobby();
         }
@@ -418,6 +562,12 @@ export class Room {
       case 'map':
         if (p.id === this.hostId && this.state === 'lobby') {
           this.firstMap = THEMES[(THEMES.indexOf(this.firstMap) + (m.d === -1 ? THEMES.length - 1 : 1)) % THEMES.length];
+          this.broadcastLobby();
+        }
+        break;
+      case 'view':
+        if (p.id === this.hostId && this.state === 'lobby' && ['any', 'first', 'top'].includes(m.view)) {
+          this.view = m.view;
           this.broadcastLobby();
         }
         break;
@@ -449,12 +599,8 @@ export class Room {
   sendBotToKey(x, y) {
     const key = this.keys.find((k) => !k.entered && !k.eaten && !k.hid && k.carrier === null && dist2(k.x, k.y, x, y) < 90 * 90);
     if (!key) return;
-    const owner = this.players.get(key.owner);
-    let bot = owner && !owner.dead ? owner : null;
-    if (!bot) {
-      bot = this.standing().filter((b) => b.bot).sort((a, b) => dist2(a.x, a.y, x, y) - dist2(b.x, b.y, x, y))[0];
-    }
-    if (!bot || !bot.bot || bot.downed) return;
+    const bot = this.standing().filter((b) => b.bot && this.mayTake(b, key)).sort((a, b) => dist2(a.x, a.y, x, y) - dist2(b.x, b.y, x, y))[0];
+    if (!bot) return;
     bot.bot.mem.set('k' + key.id, { kind: 'key', ref: key, x: key.x, y: key.y });
     bot.bot.think = 0;
     this.fxMsg(`${bot.name}: on my way to that key card!`);
@@ -468,7 +614,7 @@ export class Room {
   // ----- game lifecycle -----
   startGame() {
     this.removeBots();
-    if (this.bots) this.addBots();
+    this.makeSquads();
     this.state = 'playing';
     this.level = 0;
     this.zid = 1;
@@ -476,7 +622,7 @@ export class Room {
     for (const p of this.players.values()) {
       Object.assign(p, {
         hp: 100, downed: false, dead: false, bleed: 0, rv: 0,
-        weapon: 'pistol', special: null, guns: [], cover: null, over: 0, overT: 0, cn: [0, 0, 0], cp: 0, railT: RAIL_EVERY, peaT: 0, lock: null, th: { dome: 1, frag: 1, fire: 0 }, thSel: 'dome', thT: 0, hook: null, cd: 0, aim: 0,
+        weapon: 'pistol', special: null, guns: [], sidearm: { type: 'pistol', ammo: Infinity }, rl: null, cover: null, over: 0, overT: 0, cn: [0, 0, 0], cp: 0, railT: RAIL_EVERY, peaT: 0, lock: null, th: { dome: 1, frag: 1, fire: 0 }, thSel: 'dome', thT: 0, hook: null, cd: 0, aim: 0,
         kills: 0, revives: 0, score: 0, streak: 0, lastKill: -99, escaped: 0, beamT: 0,
         battery: 100, light: true, noiseR: 0, perks: {}, offer: null, swUsed: 0, selfRv: 0,
         up: { dmg: 0, rate: 0, mag: 0 }, armor: 0, armorTier: 0, openT: 0, loot: null, parts: [], roll: 0, burstT: 0, lastT: 0, aura: 0,
@@ -497,12 +643,15 @@ export class Room {
     this.zombies = [];
     this.bullets = [];
     this.removeBots();
+    for (const p of this.players.values()) p.color = p.home;
     this.broadcastLobby();
   }
 
   nextLevel() {
     this.sentThings = null;
-    if (this.level === 0) this.swarmN = 0;
+    if (this.level === 0) { this.swarmN = 0; this.wave = null; }
+    // Swarms carry on from the last level: same count, and whoever was still chasing the team comes along.
+    const follow = this.wave ? Math.min(FOLLOW_MAX, 8 + 4 * this.players.size, this.zombies.filter((z) => z.swarm && z.hp > 0).length + this.wave.toSpawn) : 0;
     this.level++;
     this.state = 'playing';
     this.seed = (Math.random() * 2 ** 31) | 0;
@@ -513,7 +662,7 @@ export class Room {
     this.hazards = [];
     this.thrown = []; this.domes = []; this.totems = [];
     for (const p of this.players.values()) p.hook = null;
-    this.pickups = [];
+    this.pickups = []; this.keys = []; this.vault = null;
     this.fx = [];
     this.levelTime = 0;
     this.tickN = 0;
@@ -538,12 +687,13 @@ export class Room {
 
     // Players respawn at the start area. Downed/dead come back with partial health.
     let i = 0;
-    for (const p of this.players.values()) {
+    for (const p of [...this.players.values()].sort((a, b) => a.sq - b.sq)) {
       const a = (i / Math.max(1, n)) * Math.PI * 2;
       // in the Dead City everyone starts in a different place
-      const at = this.mega ? this.starts[i % this.starts.length] : null;
-      p.x = at ? at.x : this.spawn.x + Math.cos(a) * 50;
-      p.y = at ? at.y : this.spawn.y + Math.sin(a) * 50;
+      const at = this.mega ? this.starts[(p.sq < 0 ? i : p.sq) % this.starts.length] : null;   // squads start together
+      p.x = at ? at.x + (p.sq < 0 ? 0 : Math.cos(a) * 34) : this.spawn.x + Math.cos(a) * 50;
+      p.y = at ? at.y + (p.sq < 0 ? 0 : Math.sin(a) * 34) : this.spawn.y + Math.sin(a) * 50;
+      for (const s of this.solids) pushOutRect(p, PLAYER_R, s);
       p.start = { x: p.x, y: p.y };
       if (p.loot) this.takeLoot(p, p.loot.safe);
       p.opened = 0;
@@ -552,6 +702,7 @@ export class Room {
       else p.hp = Math.min(100, p.hp + 30);
       p.battery = Math.max(p.battery, 60);   // a fresh level always starts with some charge
       p.downed = false; p.dead = false; p.bleed = 0; p.rv = 0; p.selfRv = 0; p.swUsed = 0;
+      p.carry = 0; p.by = 0;
       p.keys = [];
       i++;
     }
@@ -564,7 +715,8 @@ export class Room {
     this.placeParts();
 
     // Waves: calm countdown -> swarm -> cooldown -> swarm ...
-    this.wave = { state: 'calm', timer: this.mega ? 50 : 35, index: 0, toSpawn: 0, spawnAcc: 0 };
+    // The number never goes back to 1 during a run, and later levels give less time to get ready.
+    this.wave = { state: 'calm', timer: Math.max(20, (this.mega ? 50 : 35) - 4 * (this.level - 1)), index: this.swarmN, here: 0, follow, toSpawn: 0, spawnAcc: 0 };
 
     // A few idle wanderers already roam the level.
     const idle = Math.round((4 + this.level * 2 + n) * 1.6) + (this.mega ? 40 : 0);
@@ -572,14 +724,14 @@ export class Room {
 
     this.computeFlow();
     this.broadcast({
-      t: 'level',
+      t: 'level', view: this.view,
       lv: this.level,
       theme: this.theme,
       w: this.w, h: this.h,
       seed: this.seed,
       obstacles: this.obstacles,
       wall: this.wallRects,
-      door: this.door,
+      door: this.door, vault: this.vault ? { x: this.vault.x, y: this.vault.y, w: this.vault.w, h: this.vault.h, wall: VAULT_WALL, color: (this.keys.find((k) => k.hid === 'vault') || {}).color } : null,
       gateX: this.gateX, wallW: WALL_W,
       keypad: this.keypad,
       exitZone: this.exitZone,
@@ -588,6 +740,7 @@ export class Room {
       areas: this.areas, rooms: this.rooms, portals: this.portals, floors: this.floors,
     });
     this.fxMsg(`Level ${this.level}: ${THEME_NAMES[this.theme]}`);
+    if (this.level > 1) this.fxMsg(follow ? `${follow} ZOMBIE${follow > 1 ? 'S' : ''} FOLLOWED YOU! They join swarm ${this.swarmN + 1}` : `The dead keep coming. Swarm ${this.swarmN + 1} is next`);
     if (this.mega) {
       for (const p of this.players.values()) {
         const a = this.areas.find((r) => pointInRect(p.x, p.y, r));
@@ -596,7 +749,11 @@ export class Room {
     }
     this.fxMsg(this.mode === 'race'
       ? 'LAST ONE OUT: there is ONE key. Find it, open the gate, first one out wins!'
-      : 'Find your passcode key, then enter it at the gate');
+      : this.keys.length > 1 ? `${this.keys.length} squads, ${this.keys.length} keys. Every squad's key must be entered to open the gate` : 'Find your squad\'s key, then enter it at the gate');
+    if (this.mode === 'coop') for (const p of this.players.values()) {
+      const k = this.keyOf(p), how = k && { vault: 'locked in the VAULT. Get the power back on to open it', boss: `inside ${(this.zombies.find((z) => z.id === k.eaten) || {}).name}. Kill it`, swarm: 'carried by the swarm. Keep killing them' }[k.hid];
+      if (how) this.fx.push({ k: 'msg', id: p.id, text: `You are in ${SQUADS[p.sq].name} SQUAD. Your key is ${how}` });
+    }
   }
 
   buildMap() {
@@ -694,6 +851,7 @@ export class Room {
   rebuildSolids() {
     this.solids = [...this.obstacles, ...this.wallRects];
     if (!this.gateOpen) this.solids.push(this.door);
+    if (this.vault) this.solids.push(...(this.vault.open ? this.vault.walls : [this.vault]));   // shut: one solid block
     // Flow-field blocked cells.
     this.blocked = new Uint8Array(this.gw * this.gh);
     for (const s of this.solids) {
@@ -737,36 +895,44 @@ export class Room {
       // One key, no owner: whoever finds it can open the gate.
       const pos = this.freePoint(1100, [], 0);
       const code = String(1000 + Math.floor(this.rng() * 9000));
-      this.keys.push({ id: this.kid++, owner: null, color: '#ffd54f', code, x: pos.x, y: pos.y, carrier: null, entered: false });
+      this.keys.push({ id: this.kid++, sq: -1, color: '#ffd54f', code, x: pos.x, y: pos.y, carrier: null, entered: false });
       return;
     }
-    const usedCodes = new Set();
-    for (const p of this.players.values()) {
-      let pos = this.freePoint(800, this.keys, 600);
-      // Dead City: somewhere you have to travel to, but not the far end of the world
-      for (let t = 0; this.mega && t < 40; t++) {
-        const d = Math.hypot(pos.x - p.start.x, pos.y - p.start.y);
-        if (d > 900 && d < 3600) break;
-        pos = this.freePoint(0, this.keys, 600);
-      }
+    // Co-op: one key for each squad that has players in it.
+    const codes = new Set();
+    SQUADS.forEach((q, sq) => {
+      if (!this.inSquad(sq).length) return;
       let code;
-      do code = String(1000 + Math.floor(this.rng() * 9000)); while (usedCodes.has(code));
-      usedCodes.add(code);
-      this.keys.push({ id: this.kid++, owner: p.id, color: p.color, code, x: pos.x, y: pos.y, carrier: null, entered: false });
-    }
+      do code = String(1000 + Math.floor(this.rng() * 9000)); while (codes.has(code));
+      codes.add(code);
+      const pos = this.freePoint(800, this.keys, 600);
+      this.keys.push({ id: this.kid++, sq, color: q.color, code, x: pos.x, y: pos.y, carrier: null, entered: false });
+    });
   }
 
-  // Each player's key card can turn up in a different way: lying in the open, packed in a
+  // Squad keys: each one is a different challenge, shuffled every level: inside the boss, locked in
+  // the vault until the power is back on, or carried by the swarm.
+  // The race key can turn up in a different way: lying in the open, packed in a
   // loot crate, carried by a swarm zombie, or already inside the boss.
   hideKeys() {
     const boss = this.zombies.find((z) => z.boss && !z.big);
     const crates = [...this.crates];
+    if (this.mode === 'coop') {
+      const ways = ['boss', 'vault', 'swarm'].sort(() => Math.random() - 0.5);
+      for (const key of this.keys) {
+        const way = ways.pop();
+        if (way === 'boss' && boss) { key.hid = 'boss'; key.eaten = boss.id; boss.eaten.push(key.id); }
+        else if (way === 'vault' && this.placeVault()) key.hid = 'vault';
+        else { key.hid = 'swarm'; key.kills = 0; }
+      }
+      return;
+    }
     for (const key of this.keys) {
       const r = Math.random();
       if (r < 0.4) continue;                                  // out in the open
       if (r < 0.65 && crates.length) {
         // a crate at a fair distance from its owner
-        const s = (this.players.get(key.owner) || {}).start || this.spawn;
+        const s = this.spawn;
         const fair = crates.filter((c) => { const d = dist2(c.x, c.y, s.x, s.y); return d > 500 * 500 && d < 3600 * 3600; });
         const c = (fair.length ? fair : crates)[Math.floor(Math.random() * (fair.length || crates.length))];
         crates.splice(crates.indexOf(c), 1);
@@ -781,9 +947,8 @@ export class Room {
     for (const s of this.solids) pushOutRect(pos, 14, s);
     key.hid = null; key.eaten = null;
     key.x = r1(pos.x); key.y = r1(pos.y);
-    const o = this.players.get(key.owner);
     this.fx.push({ k: 'drop', x: key.x, y: key.y });
-    this.fxMsg(`${o ? o.name + "'s" : 'THE'} key card ${how}!`);
+    this.fxMsg(`${this.keyName(key)} key card ${how}!`);
   }
 
   // Anything that steps on a stair pad comes out on the other floor.
@@ -866,14 +1031,16 @@ export class Room {
     key.carrier = null;
     boss.eaten.push(key.id);
     if (from) from.keys = from.keys.filter((k) => k !== key.id);
-    const owner = this.players.get(key.owner);
     this.fx.push({ k: 'gulp', x: r1(boss.x), y: r1(boss.y) });
-    this.fxMsg(`${boss.name} ATE ${owner ? owner.name + "'s" : 'a'} passcode key! Kill it to get it back`);
+    this.fxMsg(`${boss.name} ATE ${this.keyName(key)} key! Kill it to get it back`);
   }
+
+  // Zombie health: up with every swarm of the run and with every level.
+  toughness() { return 1 + SWARM_HP * Math.max(0, this.swarmN - 1) + 0.1 * (this.level - 1); }
 
   addZombie(type, x, y) {
     const t = ZTYPES[type];
-    const hpScale = 1 + 0.1 * (this.level - 1);
+    const hpScale = this.toughness();
     const z = {
       id: this.zid++, type, x, y, r: t.r,
       hp: t.hp * hpScale, maxHp: t.hp * hpScale,
@@ -1360,6 +1527,7 @@ export class Room {
       if (d > BLAST_R + z.r) continue;
       z.hp -= b.blast * (b.dmg / WEAPONS.launcher.dmg) * (1 - 0.6 * Math.min(1, d / BLAST_R));
       z.aggro = true;
+      z.how = { t: this.time, p: 0, a: Math.atan2(z.y - b.y, z.x - b.x), f: 4 };
       if (z.boss) z.aggroT = 6;
       else if (d > 1) { z.x += ((z.x - b.x) / d) * 18; z.y += ((z.y - b.y) / d) * 18; }
       if (z.hp <= 0) this.killZombie(z, b.owner);
@@ -1424,6 +1592,15 @@ export class Room {
     }
   }
 
+  nearCrate(p) {
+    let best = null, bd = CRATE_REACH * CRATE_REACH;
+    for (const c of this.crates) {
+      const d = dist2(p.x, p.y, c.x, c.y);
+      if (d < bd && (d < 50 * 50 || lineClear(this, p.x, p.y, c.x, c.y))) { bd = d; best = c; }
+    }
+    return best;
+  }
+
   updateCrates() {
     for (const p of this.players.values()) {
       // too slow to choose: keep your gun and take the safe option
@@ -1433,7 +1610,7 @@ export class Room {
       const nearDowned = [...this.players.values()].some(
         (d) => d.downed && dist2(p.x, p.y, d.x, d.y) < 60 * 60);
       const crate = !nearDowned && p.input.interact
-        ? this.crates.find((c) => dist2(p.x, p.y, c.x, c.y) < 50 * 50) : null;
+        ? this.nearCrate(p) : null;
       if (!crate) { p.openT = 0; p.openId = null; continue; }
       if (p.openId !== crate.id) { p.openId = crate.id; p.openT = 0; }
       p.openT += DT * (1 + 0.5 * pk(p, 'scavenger'));
@@ -1455,6 +1632,36 @@ export class Room {
   }
 
   // ----- weapons you carry: slot 0 is the pistol, up to 4 more after it -----
+  // ----- magazines -----
+  held(p) { return p.weapon === 'pistol' ? p.sidearm : p.special; }
+
+  inMag(p, g) {
+    const n = magSize(p, g.type);
+    g.mag = Math.min(g.mag === undefined ? n : g.mag, n, g.ammo);
+    return g.mag;
+  }
+
+  reload(p) {
+    const g = this.held(p);
+    if (!g || p.rl || p.dead || (p.downed && p.lastT <= 0) || !MAGS[g.type]) return;
+    if (this.inMag(p, g) >= Math.min(magSize(p, g.type), g.ammo)) return;
+    const T = MAGS[g.type][1];
+    p.rl = { g, t: T, T };
+    this.fx.push({ k: 'reload', id: p.id, x: r1(p.x), y: r1(p.y), w: g.type, T });
+  }
+
+  stepReload(p) {
+    if (!p.rl) {
+      // bots top up while it's quiet
+      if (p.bot && !p.input.shoot) { const g = this.held(p); if (g && MAGS[g.type] && this.inMag(p, g) < magSize(p, g.type) * 0.4) this.reload(p); }
+      return;
+    }
+    const { g } = p.rl;
+    if (this.held(p) !== g || (p.downed && p.lastT <= 0)) { p.rl = null; return; }   // switched guns or went down
+    p.rl.t -= DT;
+    if (p.rl.t <= 0) { g.mag = Math.min(magSize(p, g.type), g.ammo); p.rl = null; }
+  }
+
   holdGun(p, i) {
     if (i === 0) p.weapon = 'pistol';
     else if (p.guns[i - 1]) { p.special = p.guns[i - 1]; p.weapon = p.special.type; }
@@ -1465,7 +1672,7 @@ export class Room {
     let g = p.guns.find((q) => q.type === type);
     if (g) g.ammo = ammo;
     else {
-      g = { type, ammo };
+      g = { type, ammo, mag: magSize(p, type) };
       // hands full: it replaces the gun you're using
       if (p.guns.length < 4) p.guns.push(g); else p.guns[Math.max(0, p.guns.indexOf(p.special))] = g;
     }
@@ -1502,9 +1709,8 @@ export class Room {
     for (const k in THROW_MAX) if (p.th[k] < THROW_MAX[k]) gear.push(k, k);
     for (const k in LAMP_MAX) if (p.lamp[k] < LAMP_MAX[k]) gear.push('lamp:' + k, 'lamp:' + k);
     if (p.battery < 70) gear.push('battery', 'battery');
-    if (p.mapLevel !== this.level && Math.random() < 0.3) gear.push('map');
     if (p.hp < 60) gear.push('heal', 'heal', 'heal');
-    const g = pickOne(gear);
+    const g = p.mapLevel !== this.level && Math.random() < 0.2 ? 'map' : pickOne(gear);   // about one crate in five, until you have it
     const next = Math.min(p.armorTier + 1, ARMOR_TIERS.length - 1);
     opts.push({
       armor: { id: 'armor', name: p.armorTier >= ARMOR_TIERS.length - 1 ? 'ARMOR REFILL' : `ARMOR TIER ${next}`, desc: `${ARMOR_TIERS[next]} armor` },
@@ -1668,9 +1874,10 @@ export class Room {
     return true;
   }
 
-  // ----- shoulder cannon: everyone wears one and it aims and fires by itself. It starts as a
-  // pea shooter; each XP level gives a cannon point for its own skill tree, where the railgun
-  // blast is unlocked (every 15 seconds: red lasers lock on, beams go right through the crowd). -----
+  // ----- shoulder cannon: everyone wears one. The pea shooter aims and fires by itself;
+  // each XP level gives a cannon point for its own skill tree, where the railgun
+  // blast is unlocked (charged every 15 seconds and fired with a button:
+  // red lasers lock on near where you aim, then beams go right through the crowd). -----
   growCannon(p, b) {
     if (![0, 1, 2].includes(b) || p.cp < 1 || p.cn[b] >= CANNON_MAX) return;
     p.cp--; p.cn[b]++;
@@ -1687,18 +1894,25 @@ export class Room {
         if ((p.lock.t -= DT) <= 0) this.fireRail(p);
         continue;
       }
-      if (p.cn[1]) p.railT -= DT;
-      if (!p.cn[1] || p.railT > 0) { this.peaShot(p); continue; }
-      if (this.tickN % 5) continue;
-      const seen = this.zombies.filter((z) => z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < RAIL_SEE * RAIL_SEE && lineClear(this, p.x, p.y, z.x, z.y))
-        .sort((a, b) => (b.boss ? 1 : 0) - (a.boss ? 1 : 0) || dist2(a.x, a.y, p.x, p.y) - dist2(b.x, b.y, p.x, p.y));
-      if (!seen.length) continue;
-      // three different ones if it can; a boss soaks up all three
-      const ids = seen[0].boss ? [seen[0], seen[0], seen[0]] : [0, 1, 2].map((i) => seen[i % seen.length]);
-      if (p.cn[1] < 2) ids.length = 1;
-      p.lock = { t: RAIL_LOCK, ids: ids.map((z) => z.id) };
-      this.fx.push({ k: 'lockon', id: p.id, x: r1(p.x), y: r1(p.y) });
+      if (p.cn[1]) p.railT = Math.max(0, p.railT - DT);
+      if (p.bot && this.tickN % 5 === 0) this.lockRail(p);
+      if (!p.lock) this.peaShot(p);
     }
+  }
+
+  // Someone pressed the railgun button. It does nothing until the railgun is charged.
+  lockRail(p) {
+    if (!p.cn[1] || p.railT > 0 || p.lock || p.dead || p.escaped || (p.downed && p.cn[2] < 3)) return;
+    const off = (z) => { const d = Math.atan2(z.y - p.y, z.x - p.x) - p.aim; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
+    // bots take whatever is near; a player gets the ones closest to where they aim
+    const seen = this.zombies.filter((z) => z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < RAIL_SEE * RAIL_SEE && (p.bot || off(z) < RAIL_CONE) && lineClear(this, p.x, p.y, z.x, z.y))
+      .sort((a, b) => (b.boss ? 1 : 0) - (a.boss ? 1 : 0) || (p.bot ? dist2(a.x, a.y, p.x, p.y) - dist2(b.x, b.y, p.x, p.y) : off(a) - off(b)));
+    if (!seen.length && p.bot) return;
+    // three different ones if it can; a boss soaks up all three; nobody there: straight ahead
+    const n = p.cn[1] < 2 ? 1 : 3;
+    const ids = !seen.length ? [] : seen[0].boss ? [seen[0], seen[0], seen[0]] : [0, 1, 2].map((i) => seen[i % seen.length]);
+    p.lock = { t: RAIL_LOCK, n, ids: ids.slice(0, n).map((z) => z.id) };
+    this.fx.push({ k: 'lockon', id: p.id, x: r1(p.x), y: r1(p.y) });
   }
 
   peaShot(p) {
@@ -1714,7 +1928,7 @@ export class Room {
   }
 
   pea(p, a, lv) {
-    this.bullets.push({ x: p.x, y: p.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, life: 0.7, dmg: PEA_DMG * (lv ? 2 : 1), hot: lv >= 4, pierce: 1, owner: p.id, hit: new Set(), fire: false, drag: 1, kind: 4, blast: 0, chain: 0 });
+    this.bullets.push({ id: this.nextBullet(), x: p.x, y: p.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, life: 0.7, dmg: PEA_DMG * (lv ? 2 : 1), hot: lv >= 4, pierce: 1, owner: p.id, hit: new Set(), fire: false, drag: 1, kind: 4, blast: 0, chain: 0 });
     this.fx.push({ k: 'pea', id: p.id, x: r1(p.x), y: r1(p.y), a: +a.toFixed(2) });
   }
 
@@ -1726,9 +1940,10 @@ export class Room {
   fireRail(p) {
     const ends = [], big = p.cn[1] >= 3 ? 1.6 : 1;
     let kills = 0, last = null;
-    p.lock.ids.forEach((id, i) => {
-      const at = this.zombies.find((z) => z.id === id) || this.zombies.find((z) => z.hp > 0 && dist2(z.x, z.y, p.x, p.y) < RAIL_SEE * RAIL_SEE);
-      const a = (at ? Math.atan2(at.y - p.y, at.x - p.x) : p.aim) + (p.lock.ids.length > 1 ? (i - 1) * 0.02 : 0);
+    const { n, ids } = p.lock;
+    for (let i = 0; i < n; i++) {
+      const at = this.zombies.find((z) => z.id === ids[i]);
+      const a = (at ? Math.atan2(at.y - p.y, at.x - p.x) : p.aim) + (n > 1 ? (i - 1) * (at ? 0.02 : 0.1) : 0);
       let l = RAIL_REACH;
       while (l > 30 && !lineClear(this, p.x, p.y, p.x + Math.cos(a) * l, p.y + Math.sin(a) * l)) l -= 25;
       const ex = p.x + Math.cos(a) * l, ey = p.y + Math.sin(a) * l;
@@ -1746,7 +1961,7 @@ export class Room {
         z.hp -= (z.boss ? 60 : 200) * big; z.aggro = true;
         if (z.hp <= 0) { this.killZombie(z, p.id); kills++; last = z; }
       }
-    });
+    }
     if (kills) this.spark(p, last, 0.4);
     this.zombies = this.zombies.filter((z) => z.hp > 0);
     p.lock = null; p.railT = p.cn[1] >= 4 ? 10 : RAIL_EVERY;
@@ -1863,6 +2078,7 @@ export class Room {
     this.updatePickups();
     this.updateCrates();
     this.updatePower();
+    if (this.vault && !this.vault.open && this.power.t > 0) this.openVault();
     this.updateBullets();
     if (this.tickN % 8 === 0) this.computeFlow();
     this.updateZombies();
@@ -1899,11 +2115,12 @@ export class Room {
             continue;
           }
         }
-        p.bleed -= DT;
+        p.bleed -= DT * (p.by ? CARRY_BLEED : 1);
         if (p.bleed <= 0) {
           p.downed = false;
           p.dead = true;
-          this.fxMsg(`${p.name} bled out`);
+          this.fxMsg(this.mode === 'coop' ? `${p.name} is DEAD. They're out until the next level` : `${p.name} bled out`);
+          this.squadLost(p.sq);
           continue;
         }
         // Down but not out: you can still turn and fire a pistol.
@@ -1911,6 +2128,7 @@ export class Room {
         if (p.bot) this.botDownAim(p);
         if (Number.isFinite(p.input.aim)) p.aim = p.input.aim;
         p.cd -= DT;
+        this.stepReload(p);
         if (p.input.shoot && p.cd <= 0) this.fire(p);
         continue;
       }
@@ -1927,11 +2145,11 @@ export class Room {
       }
       // sprint: fast but tiring, and running feet are heard
       if (p.over > 0 && (p.overT -= DT) <= 0) p.over = 0;
-      const run = i.sprint && !p.tired && p.stam > 0 && (mx || my);
+      const run = i.sprint && !p.carry && !p.tired && p.stam > 0 && (mx || my);
       p.stam = clamp(p.stam + (run ? -DT / SPRINT_TIME : DT / SPRINT_REST), 0, 1);
       if (p.stam <= 0) p.tired = true; else if (p.stam > 0.3) p.tired = false;
       if (run) p.noiseR = Math.max(p.noiseR, 230 * (1 - 0.3 * pk(p, 'quiet')));
-      const spd = PLAYER_SPEED * (1 + 0.1 * pk(p, 'swift')) * (run ? SPRINT_SPEED : 1);
+      const spd = PLAYER_SPEED * (1 + 0.1 * pk(p, 'swift')) * (run ? SPRINT_SPEED : 1) * (p.carry ? CARRY_SPEED : 1);
       if (!this.dragged(p)) { p.x += mx * spd * DT; p.y += my * spd * DT; }
       for (const s of this.solids) pushOutRect(p, PLAYER_R, s);
       p.x = clamp(p.x, PLAYER_R, this.w - PLAYER_R);
@@ -1939,14 +2157,17 @@ export class Room {
       if (this.climb(p)) this.fx.push({ k: 'stairs', id: p.id, x: r1(p.x), y: r1(p.y) });
       if (Number.isFinite(i.aim)) p.aim = i.aim;
       p.cd -= DT;
+      this.stepReload(p);
       if (i.shoot && p.cd <= 0) this.fire(p);
     }
+
+    this.updateCarry();
 
     // Revives: a standing teammate holds E next to a downed player.
     for (const d of this.players.values()) {
       if (!d.downed) continue;
       const helper = this.standing().find(
-        (p) => p.input.interact && dist2(p.x, p.y, d.x, d.y) < 60 * 60);
+        (p) => p.input.interact && !p.carry && dist2(p.x, p.y, d.x, d.y) < 60 * 60);
       if (helper) {
         d.rv += DT * (1 + 0.4 * pk(helper, 'medic'));
         if (d.rv >= REVIVE_TIME) {
@@ -1966,6 +2187,9 @@ export class Room {
     if (z) p.input.aim = Math.atan2(z.y - p.y, z.x - p.x);
   }
 
+  // The 3D version follows each bullet from the barrel that fired it.
+  nextBullet() { return (this.bulletId = ((this.bulletId || 0) + 1) % 10000); }
+
   fire(p) {
     const hurt = p.downed && p.lastT <= 0;   // on the ground: pistol only
     let wname = hurt ? 'pistol' : p.weapon;
@@ -1973,8 +2197,16 @@ export class Room {
       if (!p.special || p.special.ammo <= 0) {
         this.dropGun(p);
         return;
-      } else p.special.ammo--;
+      }
     }
+    // on the ground the pistol just fires slowly, with no magazine to worry about
+    const gun = hurt ? null : this.held(p), mags = gun && magSize(p, wname);
+    if (mags) {
+      if (p.rl) return;
+      if (this.inMag(p, gun) <= 0) { this.reload(p); return; }
+      gun.mag--;
+    }
+    if (wname !== 'pistol') p.special.ammo--;
     const w = weaponStats(p, wname);
     p.cd = w.rate * (hurt ? DOWN_FIRE : 1) * (pk(p, 'bloodrush') && p.danger >= 1.6 ? 1 - 0.2 * pk(p, 'bloodrush') : 1);
     w.dmg *= (p.burstT > 0 ? 2 : 1) * (1 + p.aura);
@@ -1986,15 +2218,18 @@ export class Room {
       const a = p.aim + (Math.random() * 2 - 1) * w.spread;
       const sp = w.speed * (w.pellets > 1 ? 0.85 + Math.random() * 0.3 : 1);
       this.bullets.push({
-        x: p.x + Math.cos(p.aim) * 20 + ox, y: p.y + Math.sin(p.aim) * 20 + oy,
+        id: this.nextBullet(), x: p.x + Math.cos(p.aim) * 20 + ox, y: p.y + Math.sin(p.aim) * 20 + oy,
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
         life: w.life, dmg: w.dmg, pierce: w.pierce, owner: p.id, hit: new Set(), fire: !!w.fire, drag: w.drag || 1,
         kind: w.kind || 0, blast: w.blast || 0, chain: w.chain || 0,
+        // the body part you aimed at; a shotgun spreads, so only about half its pellets land there
+        on: p.input.on || 0, part: w.fire || (w.pellets > 1 && Math.random() < 0.5) ? 0 : p.input.part || 0,
       });
     }
     this.fx.push({ k: 'shot', x: r1(p.x + ox), y: r1(p.y + oy), w: wname, a: +p.aim.toFixed(2) });
     p.noiseR = Math.max(p.noiseR, (NOISE[wname] || 500) * (p.downed ? 0.5 : 1) * (1 - 0.3 * pk(p, 'quiet')));
     if (wname !== 'pistol' && p.special && p.special.ammo <= 0) this.dropGun(p);
+    else if (mags && gun.mag <= 0) this.reload(p);
   }
 
   updateKeys() {
@@ -2013,20 +2248,14 @@ export class Room {
         }
         continue;
       }
-      const owner = this.players.get(key.owner);
-      // Your own key only. If its owner is gone or dead, any teammate may take it.
-      const ownerAvailable = owner && !owner.dead;
+      // Your squad's key only. Once nobody in that squad is left alive, anyone may take it.
       for (const p of this.standing()) {
-        if (ownerAvailable && p.id !== key.owner) continue;
+        if (!this.mayTake(p, key)) continue;
         if (dist2(p.x, p.y, key.x, key.y) < 32 * 32) {
           key.carrier = p.id;
           p.keys.push(key.id);
           this.fx.push({ k: 'pick', x: key.x, y: key.y, kind: 'key', id: p.id });
-          this.fxMsg(key.owner === null
-            ? `${p.name} has THE KEY!`
-            : p.id === key.owner
-            ? `${p.name} found their passcode key`
-            : `${p.name} picked up ${owner ? owner.name : 'a missing survivor'}'s key`);
+          this.fxMsg(`${p.name} has ${this.keyName(key)} KEY!`);
           break;
         }
       }
@@ -2049,7 +2278,7 @@ export class Room {
     this.fx.push({ k: 'beep', x: r1(this.keypad.x), y: r1(this.keypad.y) });
     const left = this.keys.filter((k) => !k.entered).length;
     if (left > 0) {
-      this.fxMsg(`Code accepted. ${left} passcode${left === 1 ? '' : 's'} still needed`);
+      this.fxMsg(`${this.keyName(key)} key is in. ${left} more to go, and the horde is growing!`);
     } else {
       this.gateOpen = true;
       this.rebuildSolids();
@@ -2060,8 +2289,7 @@ export class Room {
         : 'GATE OPEN! Everyone get through!');
       // The noise draws a big final swarm.
       this.wave.state = 'swarm';
-      this.wave.index++;
-      this.wave.toSpawn += this.swarmSize() + 6;
+      this.wave.toSpawn += this.swarmSize(this.wave.index + 1) + 6;
     }
   }
 
@@ -2146,7 +2374,10 @@ export class Room {
         if (z.hp <= 0 || b.hit.has(z.id)) continue;
         if (!segCircle(px, py, b.x, b.y, z.x, z.y, z.r)) continue;
         b.hit.add(z.id);
-        z.hp -= b.dmg;
+        const part = b.part && z.id === b.on ? b.part : 0, dmg = b.dmg * (z.boss ? (part === 1 ? 1.5 : 1) : PART_DMG[part]);
+        z.hp -= dmg;
+        z.how = { t: this.time, p: part, a: Math.atan2(b.vy, b.vx), f: b.kind === 4 || b.fire ? 0.4 : Math.min(3, 0.7 + b.dmg / 60) };
+        if (part >= 2 && !z.boss) this.maim(z, part, dmg);
         z.aggro = true;
         if (z.boss) z.aggroT = 6;
         if (b.kind === 4) {   // shoulder cannon: too small to shove anything
@@ -2165,7 +2396,7 @@ export class Room {
         const kb = z.boss ? 0.5 : z.type === 'brute' ? 2 : 7;
         z.x += (b.vx / sp) * kb;
         z.y += (b.vy / sp) * kb;
-        this.fx.push({ k: 'hit', x: r1(z.x), y: r1(z.y), a: +Math.atan2(b.vy, b.vx).toFixed(2) });
+        this.fx.push({ k: 'hit', x: r1(z.x), y: r1(z.y), a: +Math.atan2(b.vy, b.vx).toFixed(2), p: part, o: b.owner, z: z.id });
         if (z.hp <= 0) this.killZombie(z, b.owner);
         if (b.chain) this.chainFrom(z, b);
         if (--b.pierce <= 0) { b.dead = true; break; }
@@ -2174,6 +2405,16 @@ export class Room {
     for (const b of this.bullets) if (b.dead && b.blast) this.explode(b);
     this.bullets = this.bullets.filter((b) => !b.dead);
     this.zombies = zs.filter((z) => z.hp > 0);
+  }
+
+  // Hurt limbs: a ruined arm halves its hits, ruined legs leave it crawling.
+  maim(z, part, dmg) {
+    const k = part === 2 ? 'armHurt' : 'legHurt', was = (z[k] || 0) >= z.maxHp * LIMB_BREAK;
+    z[k] = (z[k] || 0) + dmg;
+    if (part === 3) z.trip = 0.35;
+    if (was || z[k] < z.maxHp * LIMB_BREAK || z.hp <= 0) return;
+    if (part === 2) { z.noArm = 1 + (z.id % 2); z.dmg *= 0.5; } else z.crawl = true;
+    this.fx.push({ k: 'maim', x: r1(z.x), y: r1(z.y), z: z.id, p: part });
   }
 
   // The more zombies crowd around you, the more XP each kill is worth: up to x3.
@@ -2270,7 +2511,8 @@ export class Room {
         : `${z.name} is dead!`);
       return;
     }
-    this.fx.push({ k: 'die', x: r1(z.x), y: r1(z.y), t: ZTYPE_INDEX[z.type] });
+    const how = z.how && z.how.t === this.time ? z.how : null;
+    this.fx.push({ k: 'die', x: r1(z.x), y: r1(z.y), t: ZTYPE_INDEX[z.type], z: z.id, ...(how ? { p: how.p, a: +how.a.toFixed(2), f: +how.f.toFixed(1), o: ownerId } : {}) });
     // a key card carried by the swarm: any swarm zombie might drop it, and the 15th always does
     if (z.swarm) {
       if (this.power.src === 'swarm' && (++this.power.kills >= 15 || Math.random() < 0.08)) this.dropFuse(z.x + 20, z.y, 'was dropped by a zombie');
@@ -2341,7 +2583,7 @@ export class Room {
 
   updateZombies() {
     const standing = this.standing();
-    const down = [...this.players.values()].filter((p) => p.downed && !p.dead);
+    const down = [...this.players.values()].filter((p) => p.downed && !p.dead && !p.by);
     const zs = this.zombies;
     const lit = this.totems.filter((o) => o.st === 1);
     // Gather this tick's noises: each player's loudest shot, plus crates and explosions.
@@ -2419,6 +2661,8 @@ export class Room {
           if (l > TOTEM_R) speed *= 0.6;
         }
       }
+      if (z.crawl) speed *= CRAWL;
+      if (z.trip > 0) { z.trip -= DT; speed *= 0.35; }
       z.x += dirX * speed * DT;
       z.y += dirY * speed * DT;
       if (dirX || dirY) z.a = Math.atan2(dirY, dirX);
@@ -2465,6 +2709,7 @@ export class Room {
 
   downPlayer(p) {
     this.unhook(p);
+    if (p.carry) this.putDown(p);
     p.hp = 0;
     p.downed = true;
     p.roll = 0; p.cd = 0.4;
@@ -2485,8 +2730,14 @@ export class Room {
   }
 
   // ----- perks -----
+  // Only survivors choose: on your feet, or carried out by someone who is.
   offerPerks() {
     for (const p of this.players.values()) {
+      if (p.dead || (p.downed && !p.by)) {
+        p.offer = null;
+        this.fx.push({ k: 'msg', id: p.id, text: `${p.dead ? 'You died' : 'You were left behind'}, so no perk this time. You're back for the next level` });
+        continue;
+      }
       const open = Object.keys(PERKS).filter((id) => pk(p, id) < PERKS[id].max);
       const offer = [];
       while (offer.length < 3 && open.length) offer.push(open.splice(Math.floor(Math.random() * open.length), 1)[0]);
@@ -2510,10 +2761,10 @@ export class Room {
   }
 
   // ----- waves -----
-  swarmSize() {
+  swarmSize(i = this.wave.index) {
     const n = this.players.size;
-    // Grows with every swarm on this level (staying too long gets harder) and with the level.
-    return Math.round((6 + 3 * n) * (1 + 0.4 * this.wave.index) * (1 + 0.2 * (this.level - 1)));
+    // Grows with every swarm of the whole run: quickly at first, then steadily.
+    return Math.min(SWARM_MAX, Math.round((6 + 3 * n) * (1 + 0.4 * Math.min(i, 5) + 0.22 * Math.max(0, i - 5)) * (1 + 0.1 * (this.level - 1)) * (1 + KEY_HORDE * (this.mode === 'coop' ? this.keys.filter((k) => k.entered).length : 0))));
   }
 
   updateWaves() {
@@ -2522,9 +2773,10 @@ export class Room {
       w.timer -= DT;
       if (w.timer <= 0) {
         w.state = 'swarm';
-        w.index++;
-        w.toSpawn = this.swarmSize();
-        this.swarmN = (this.swarmN || 0) + 1;   // counted over the whole run
+        w.index = ++this.swarmN;   // counted over the whole run
+        w.here++;
+        w.toSpawn = this.swarmSize() + w.follow;
+        w.follow = 0;
         const big = this.swarmN % BIG_EVERY === 0;
         w.spawnAcc = 0;
         this.fx.push({ k: 'horde' });
@@ -2534,7 +2786,7 @@ export class Room {
     } else if (w.state === 'swarm') {
       if (w.toSpawn > 0) {
         // Spawn the swarm over a few seconds from the edges.
-        w.spawnAcc += DT * (4 + this.players.size + w.index);
+        w.spawnAcc += DT * (4 + this.players.size + Math.min(12, w.index));
         while (w.spawnAcc >= 1 && w.toSpawn > 0 && this.zombies.length < 220) {
           this.spawnZombie(false);
           w.toSpawn--;
@@ -2543,7 +2795,7 @@ export class Room {
       } else if (!this.zombies.some((z) => z.swarm)) {
         w.state = 'calm';
         // Cooldown shrinks the longer you stay on this level.
-        w.timer = Math.max(8, 22 - w.index * 3);
+        w.timer = Math.max(8, 22 - w.here * 3);
         this.fxMsg(`Swarm ${w.index} cleared. Next swarm in ${Math.ceil(w.timer)}s`);
       }
     }
@@ -2556,8 +2808,8 @@ export class Room {
   pickType() {
     const lv = this.level;
     const idx = this.wave ? this.wave.index : 0;
-    const bruteP = Math.min(0.14, 0.02 * (lv - 1) + 0.015 * idx);
-    const runnerP = Math.min(0.4, 0.06 * lv + 0.03 * idx);
+    const bruteP = Math.min(0.25, 0.02 * (lv - 1) + 0.015 * idx);
+    const runnerP = Math.min(0.45, 0.06 * lv + 0.03 * idx);
     const r = Math.random();
     if (r < bruteP) return 'brute';
     if (r < bruteP + runnerP) return 'runner';
@@ -2598,7 +2850,7 @@ export class Room {
       pos = { x, y };
     }
     if (!pos) return;
-    const hpScale = 1 + 0.1 * (this.level - 1);
+    const hpScale = this.toughness();
     this.zombies.push({
       id: this.zid++, type, x: pos.x, y: pos.y, r: t.r,
       hp: t.hp * hpScale, maxHp: t.hp * hpScale,
@@ -2654,7 +2906,7 @@ export class Room {
       hostId: this.hostId,
       winner: winner ? winner.name : null,
       stats: [...this.players.values()].map((p) => ({
-        name: p.name, color: p.color, kills: p.kills, revives: p.revives, score: p.score, place: p.escaped || 0,
+        name: p.name, color: p.color, sq: p.sq, kills: p.kills, revives: p.revives, score: p.score, place: p.escaped || 0,
       })),
     });
   }
@@ -2673,7 +2925,7 @@ export class Room {
       level: this.level,
       hostId: this.hostId,
       stats: [...this.players.values()].map((p) => ({
-        name: p.name, color: p.color, kills: p.kills, revives: p.revives, score: p.score,
+        name: p.name, color: p.color, sq: p.sq, kills: p.kills, revives: p.revives, score: p.score,
       })),
     });
   }
@@ -2683,6 +2935,12 @@ export class Room {
     this.fx.push({ k: 'msg', text });
   }
 
+  // for the ammo counter: shots in the gun, size of its magazine, and how far a reload has got (-1: not reloading)
+  magLine(p) {
+    const g = p.downed && p.lastT <= 0 ? null : this.held(p), n = g ? magSize(p, g.type) : 0;
+    return n ? [this.inMag(p, g), n, p.rl ? +(1 - p.rl.t / p.rl.T).toFixed(2) : -1] : [0, 0, -1];
+  }
+
   snapshot() {
     const msg = {
       t: 's',
@@ -2690,7 +2948,7 @@ export class Room {
       lv: this.level,
       it: this.state === 'intermission' ? +this.interTimer.toFixed(1) : 0,
       host: this.hostId,
-      gate: this.gateOpen,
+      gate: this.gateOpen, vo: this.vault && this.vault.open ? 1 : 0,
       mode: this.mode,
       ct: this.mode === 'race' && this.placeCount > 0 ? +Math.max(0, this.closeTimer).toFixed(1) : 0,
       wave: { b: BIG_EVERY - ((this.swarmN || 0) % BIG_EVERY), s: this.wave.state, t: +Math.max(0, this.wave.timer).toFixed(1), i: this.wave.index,
@@ -2699,9 +2957,10 @@ export class Room {
         id: p.id, n: p.name, c: p.color, bot: p.bot ? 1 : 0,
         pk: p.perks ? Object.entries(p.perks) : [], pick: p.offer ? 1 : 0, sw: p.selfRv > 0 ? +p.selfRv.toFixed(1) : 0,
         x: r1(p.x), y: r1(p.y), a: +(p.aim || 0).toFixed(2),
-        hp: Math.max(0, Math.ceil(p.hp)), dn: p.downed ? 1 : 0, dd: p.dead ? 1 : 0,
+        sq: p.sq, by: p.by || 0, cy: p.carry || 0, hp: Math.max(0, Math.ceil(p.hp)), dn: p.downed ? 1 : 0, dd: p.dead ? 1 : 0,
         w: p.downed && p.lastT <= 0 ? 'pistol' : p.weapon, am: p.special ? p.special.ammo : -1, gs: p.guns.map((g) => [g.type, g.ammo]),
-        ov: Math.ceil(p.over), cn: p.cn, cp: p.cp, rg: p.cn[1] ? +clamp(1 - p.railT / (p.cn[1] >= 4 ? 10 : RAIL_EVERY), 0, 1).toFixed(2) : -1, lk: p.lock ? p.lock.ids : 0, cv: p.cover ? 1 : 0, th: [p.th.dome, p.th.frag, p.th.fire], ts: Object.keys(THROW_MAX).indexOf(p.thSel), hk: p.hook ? [p.hook.by, +(p.hook.hp / 100).toFixed(2)] : 0,
+        mg: this.magLine(p),
+        ov: Math.ceil(p.over), cn: p.cn, cp: p.cp, rg: p.cn[1] ? Math.floor(clamp(1 - p.railT / (p.cn[1] >= 4 ? 10 : RAIL_EVERY), 0, 1) * 100) / 100 : -1, lk: p.lock ? p.lock.ids : 0, cv: p.cover ? 1 : 0, th: [p.th.dome, p.th.frag, p.th.fire], ts: Object.keys(THROW_MAX).indexOf(p.thSel), hk: p.hook ? [p.hook.by, +(p.hook.hp / 100).toFixed(2)] : 0,
         rv: +p.rv.toFixed(2), bl: Math.max(0, Math.ceil(p.bleed)), k: p.kills, sc: p.score, es: p.escaped || 0, bt: p.beamT > 0 ? +p.beamT.toFixed(1) : 0,
         bat: Math.ceil(p.battery), lo: p.light && p.battery > 0 ? 1 : 0, lsw: p.light ? 1 : 0,
         sk: (this.time || 0) - p.lastKill <= STREAK_WINDOW && p.streak > 0 ? +Math.min(STREAK_MAX, 1 + p.streak * STREAK_STEP).toFixed(1) : 0,
@@ -2713,7 +2972,7 @@ export class Room {
       })),
       cr: this.crates.map((c) => [c.id, c.x, c.y, +c.prog.toFixed(2)]),
       keys: this.keys.map((k) => ({
-        id: k.id, o: k.owner, c: k.color, x: k.hid ? 0 : k.x, y: k.hid ? 0 : k.y, cr: k.carrier, e: k.entered ? 1 : 0, eat: k.eaten ? 1 : 0, h: k.hid || 0,
+        id: k.id, o: k.sq < 0 ? null : 0, sq: k.sq, c: k.color, x: k.hid ? 0 : k.x, y: k.hid ? 0 : k.y, cr: k.carrier, e: k.entered ? 1 : 0, eat: k.eaten ? 1 : 0, h: k.hid || 0,
       })),
       ...Object.fromEntries([['boss', false], ['big', true]].map(([name, big]) => {
         const b = this.zombies.find((z) => z.boss && !!z.big === big);
@@ -2721,8 +2980,8 @@ export class Room {
           st: b.state, atk: b.atk || null, ta: +b.ta.toFixed(2), wt: +Math.max(0, b.stT).toFixed(2), en: b.enraged ? 1 : 0, ate: b.eaten.filter((id) => this.keys.find((k) => k.id === id && k.eaten === b.id)).length } : null];
       })),
       zn: this.zombies.length,
-      ZZ: this.zombies.map((z) => [z.id, ZTYPE_INDEX[z.type], r1(z.x), r1(z.y), +(z.hp / z.maxHp).toFixed(2), +z.a.toFixed(1), z.burn > 0 ? 1 : 0, !z.aggro && z.inv ? 1 : 0]),
-      BB: this.bullets.map((b) => [r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), b.fire ? +(b.life).toFixed(2) : 0, b.kind]),
+      ZZ: this.zombies.map((z) => [z.id, ZTYPE_INDEX[z.type], r1(z.x), r1(z.y), +(z.hp / z.maxHp).toFixed(2), +z.a.toFixed(1), z.burn > 0 ? 1 : 0, !z.aggro && z.inv ? 1 : 0, (z.crawl ? 4 : 0) + (z.noArm || 0)]),
+      BB: this.bullets.map((b) => [r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), b.fire ? +(b.life).toFixed(2) : 0, b.kind, b.owner, b.id]),
       pw: [this.power.x, this.power.y, +Math.max(0, this.power.t).toFixed(1), this.power.fuse, this.power.batt, +this.power.prog.toFixed(2)],
       pk: this.pickups.map((k) => [k.id, k.kind, k.x, k.y]),
       bs: this.bossShots.map((s) => [r1(s.x), r1(s.y), r1(s.vx), r1(s.vy), s.kind, s.by ? 1 : 0]),
@@ -2747,7 +3006,7 @@ export class Room {
       const zs = ZZ.filter((z) => Math.abs(z[2] - c.x) < 2000 && Math.abs(z[3] - c.y) < 1300);
       const bs = BB.filter((b) => Math.abs(b[0] - c.x) < 2000 && Math.abs(b[1] - c.y) < 1300);
       // Each player only sees the passcode written on keys they carry.
-      const mine = this.keys.filter((k) => k.carrier === p.id && !k.entered).map((k) => ({ code: k.code, o: k.owner }));
+      const mine = this.keys.filter((k) => k.carrier === p.id && !k.entered).map((k) => ({ code: k.code, sq: k.sq }));
       send(p.ws, base.slice(0, -1) + ',"z":' + JSON.stringify(zs) + ',"b":' + JSON.stringify(bs)
         + (mine.length ? ',"myCodes":' + JSON.stringify(mine) : '') + '}');
     }

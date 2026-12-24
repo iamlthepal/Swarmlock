@@ -97,6 +97,9 @@ function onMessage(m) {
       hostId = m.hostId;
       if (!$('over').classList.contains('hidden')) { $('againBtn').classList.toggle('hidden', hostId !== myId); $('overWait').classList.toggle('hidden', hostId === myId); }
       break;
+    case 'note':
+      $('squadNote').textContent = m.msg;
+      break;
     case 'error':
       $('menuErr').textContent = m.msg;
       break;
@@ -119,6 +122,7 @@ function onMessage(m) {
       if (!m.pk) { if (!snap) break; m.pk = snap.pk; m.cr = snap.cr; }
       handleFx(m.fx || []);
       snap = m;
+      squadGone();
       music.update(m);
       hostId = m.host;
       if (keypadOpen && (m.p.find((p) => p.id === myId)?.hk || !nearKeypad())) closeKeypad();   // dragged off, knocked down or walked away
@@ -182,7 +186,7 @@ $('leaveBtn').onclick = () => {
 function leaveGame() {
   send({ t: 'leave' });
   inGame = false; snap = null; map = null;
-  music.stop(); lobbyCode = null; voice.drop();
+  music.stop(); lobbyCode = null; lobbySquad = -1; voice.drop();
   closeKeypad(); closePerkPick(); closeLoot();
   history.replaceState(null, '', location.pathname);
   show('menu');
@@ -230,17 +234,35 @@ function micError() {
     ? `The browser only allows microphones on a secure link.${lanBase && lanBase.startsWith('https') ? ' Open ' + lanBase : ' Join with the host\'s https invite link.'}`
     : voice.error;
 }
+// Your squad right now, or -1: nobody picked one yet, or Last One Out.
+let lobbySquad = -1;
+const talkSquad = () => (inGame ? mySquad() : lobbySquad);
+function squadGone() {   // never carry on to everyone with something meant for the squad
+  if (!voice.squad || talkSquad() >= 0) return;
+  if (voice.on) voice.stop();
+  voice.held = false; voice.setChannel(false); updateMic();
+}
 function updateMic(note) {
   const b = $('micBtn');
   b.classList.toggle('on', voice.on);
-  b.querySelector('b').textContent = `🎤 VOICE CHAT: ${voice.on ? 'ON' : 'OFF'}`;
+  b.querySelector('b').textContent = `🎤 VOICE CHAT: ${!voice.on ? 'OFF' : voice.squad ? 'SQUAD' : 'EVERYONE'}`;
   b.querySelector('span').textContent = note || (voice.error ? micError()
-    : voice.on ? (S.ptt ? `Hold ${keyName(S.keys.voice)} to talk` : 'Your team can hear you. Click to turn your mic off')
-      : 'You can hear others. Click to turn your mic on');
+    : voice.on ? (S.ptt ? `Hold ${keyName(S.keys.voice)} for everyone, ${keyName(S.keys.voiceSq)} for your squad` : voice.squad ? 'Only your squad can hear you. Click to turn your mic off' : 'Everyone can hear you. Click to turn your mic off')
+      : `Click to talk to everyone, or press ${keyName(S.keys.voiceSq)} for your squad only`);
 }
-$('micBtn').onclick = () => { initAudio(); micToggle(); };
-function voiceKey(down) {
-  if (S.ptt) { voice.held = down; if (down && !voice.on) micToggle(); } else if (down) micToggle();
+$('micBtn').onclick = () => { initAudio(); if (!voice.on) voice.setChannel(false); micToggle(); };
+function voiceKey(down, squad = false) {
+  if (!down) { if (S.ptt && voice.squad === squad) voice.held = false; return; }
+  if (squad && talkSquad() < 0) {
+    const text = gameMode === 'race' ? 'There are no squads in Last One Out' : 'Pick a squad first to talk to it';
+    if (inGame) banners.push({ text, life: 3 }); else updateMic(text);
+    return;
+  }
+  const same = voice.squad === squad;
+  voice.setChannel(squad);
+  if (S.ptt) { voice.held = true; if (!voice.on) micToggle(); }
+  else if (!voice.on || same) micToggle();
+  else updateMic();
 }
 // who is talking, shown in the lobby list
 setInterval(() => {
@@ -248,11 +270,13 @@ setInterval(() => {
   for (const li of document.querySelectorAll('#plist li[data-id]')) {
     const id = Number(li.dataset.id);
     li.classList.toggle('talking', voice.talking(id, id === myId));
+    li.classList.toggle('sqtalk', voice.talking(id, id === myId) && voice.toSquad(id, id === myId));
     li.classList.toggle('muted', id !== myId && voice.isMuted(id));
   }
 }, 100);
 
 function renderLobby(m) {
+  const nBots = m.botPlan.reduce((a, b) => a + b, 0);
   $('codeBig').textContent = m.code;
   $('lanInfo').textContent = `Friends open ${lanBase || location.origin} and enter the code`;
   const list = $('plist');
@@ -267,6 +291,12 @@ function renderLobby(m) {
       const name = document.createElement('span');
       name.textContent = p.name + (p.id === myId ? ' (you)' : '');
       li.append(dot, name);
+      if (m.squads.length && p.sq >= 0) {
+        dot.style.background = m.squads[p.sq].color;
+        const sq = document.createElement('span');
+        sq.className = 'tagx'; sq.style.color = m.squads[p.sq].color; sq.textContent = m.squads[p.sq].name;
+        li.append(sq);
+      }
       li.dataset.id = p.id;
       if (p.id !== myId) { li.title = 'Click to mute or unmute this player for you'; li.onclick = () => voice.toggleMute(p.id); }
       if (p.id === m.hostId) {
@@ -275,7 +305,7 @@ function renderLobby(m) {
         tag.textContent = 'HOST';
         li.append(tag);
       }
-    } else if (m.bots && i < Math.max(m.botFill, m.players.length)) {
+    } else if (i < m.players.length + nBots) {
       li.className = 'empty botslot';
       li.textContent = '🤖 Bot will fill this slot';
     } else {
@@ -284,6 +314,9 @@ function renderLobby(m) {
     }
     list.append(li);
   }
+  lobbySquad = m.squads.length ? (m.players.find((p) => p.id === myId) || {}).sq ?? -1 : -1;
+  squadGone();
+  renderSquads(m);
   updateMic();
   const amHost = m.hostId === myId;
   $('mapBtn').disabled = !amHost;
@@ -294,13 +327,12 @@ function renderLobby(m) {
   $('modeHint').textContent = `🎮 D-pad ◀ ▶ to switch mode  ·  ${pad.ps ? '□' : 'X'} bots on/off  ·  ${pad.ps ? '✕' : 'A'} to start`;
   botsOn = !!m.bots;
   const bb = $('botsBtn');
-  const nBots = Math.max(0, m.botFill - m.players.length);
   bb.classList.toggle('on', botsOn);
   bb.disabled = !amHost;
   bb.querySelector('b').textContent = `BOTS: ${botsOn ? 'ON' : 'OFF'}`;
   bb.querySelector('span').textContent = botsOn
-    ? (nBots ? `${nBots} bot${nBots === 1 ? '' : 's'} will join so you play as a team of ${m.botFill}` : 'Team is full: no bots needed')
-    : amHost ? `Turn on to fill empty slots (up to ${m.botFill} players) with AI survivors` : 'Only the host can turn bots on';
+    ? (nBots ? `${nBots} bot${nBots === 1 ? '' : 's'} will join${m.squads.length ? ' to fill your squads to 3' : ''}` : m.squads.length ? 'Every squad in use is full: no bots needed' : 'Enough players: no bots needed')
+    : amHost ? m.squads.length ? 'Turn on to fill squads that have a player in them' : `Turn on to play with at least ${m.botFill} survivors` : 'Only the host can turn bots on';
   for (const b of document.querySelectorAll('#modeRow .mode')) {
     b.classList.toggle('on', b.dataset.mode === gameMode);
     b.disabled = !amHost;
@@ -308,9 +340,27 @@ function renderLobby(m) {
   }
   $('startBtn').classList.toggle('hidden', !amHost);
   $('waitMsg').classList.toggle('hidden', amHost);
-  const total = botsOn ? Math.max(m.botFill, m.players.length) : m.players.length;
+  const total = m.players.length + nBots;
   $('startBtn').textContent = total === 1 ? 'Start solo'
     : `Start game (${total} players${total > m.players.length ? ', ' + (total - m.players.length) + ' bots' : ''})`;
+}
+
+// Co-op: pick red, blue or green. Whoever doesn't pick goes to the emptiest squad.
+function renderSquads(m) {
+  const row = $('squadRow');
+  row.classList.toggle('hidden', !m.squads.length);
+  $('squadNote').textContent = m.squads.length ? "Click a squad to join it. If you don't pick, you go to the emptiest one." : '';
+  const mine = (m.players.find((p) => p.id === myId) || {}).sq;
+  row.replaceChildren(...m.squads.map((q, i) => {
+    const b = document.createElement('button'), n = m.players.filter((p) => p.sq === i).length;
+    b.className = 'mode' + (mine === i ? ' on' : '');
+    b.style.borderColor = q.color; b.disabled = n >= q.size && mine !== i;
+    const t = document.createElement('b'), d = document.createElement('span');
+    t.textContent = q.name; t.style.color = q.color; d.textContent = `${n} of ${q.size}${m.botPlan[i] ? ` +${m.botPlan[i]} 🤖` : ''}`;
+    b.append(t, d);
+    b.onclick = () => send({ t: 'squad', s: mine === i ? -1 : i });
+    return b;
+  }));
 }
 
 function showGameOver(m) {
@@ -395,7 +445,7 @@ const SPARE = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'Arr
 const held = (a) => !!keys[S.keys[a]] || !!(SPARE[a] && keys[SPARE[a]] && !actionFor(SPARE[a]));
 
 const menu = new SettingsMenu($('settings'), {
-  voice, micToggle: () => { initAudio(); return micToggle(); },
+  voice, micToggle: () => { initAudio(); if (!voice.on) voice.setChannel(false); return micToggle(); },
   change: applySettings,
   players: () => inGame && snap ? snap.p.map((p) => ({ id: p.id, name: p.n, color: p.c, me: p.id === myId, bot: p.bot }))
     : [...document.querySelectorAll('#plist li[data-id]')].map((li) => ({ id: Number(li.dataset.id), name: li.children[1].textContent, color: li.children[0].style.background, me: Number(li.dataset.id) === myId })),
@@ -415,14 +465,18 @@ for (const b of document.querySelectorAll('.openSettings')) b.onclick = () => { 
 // Things that happen once when you press a key, mouse button or controller button.
 function act(a) {
   if (a === 'swap') send({ t: 'swap' });
+  else if (a === 'reload') send({ t: 'reload' });
+  else if (a === 'carry') send({ t: 'carry' });
   else if (a === 'throw') throwIt();
   else if (a === 'cannon') toggleTree();
+  else if (a === 'rail') fireRailgun();
   else if (a === 'nextThrow') { send({ t: 'nextThrow' }); beep(1300, 0.02, 0.05, 'square', 400); }
   else if (a.startsWith('slot')) { send({ t: 'slot', n: Number(a[4]) }); beep(1500, 0.02, 0.05, 'square', -500); }
   else if (a === 'light') { send({ t: 'light' }); beep(1800, 0.02, 0.05, 'square', 1200); }
   else if (a === 'music') banners.push({ text: music.toggleMute() ? 'Music off' : 'Music on', life: 2 });
   else if (a === 'interact') { if (me() && me().hk) { send({ t: 'mash' }); return; } if (nearKeypad()) { openKeypad(); kpSel = 0; highlightKeypad(); } }
   else if (a === 'voice') voiceKey(true);
+  else if (a === 'voiceSq') voiceKey(true, true);
   else if (a === 'skill') { const p = me(); if (p && p.sp > 0 && !loot.open) send({ t: 'claim' }); }
 }
 
@@ -434,7 +488,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   // push to talk and the mic key work in the lobby and with the keypad or perk cards open
-  if (e.code === S.keys.voice && !e.repeat && (inGame ? keypadOpen || perk.open : !$('lobby').classList.contains('hidden'))) { initAudio(); voiceKey(true); e.preventDefault(); return; }
+  if ((e.code === S.keys.voice || e.code === S.keys.voiceSq) && !e.repeat && (inGame ? keypadOpen || perk.open : !$('lobby').classList.contains('hidden'))) { initAudio(); voiceKey(true, e.code === S.keys.voiceSq); e.preventDefault(); return; }
   if (!inGame) return;
   if (e.code === 'Escape' && tree.open) { toggleTree(false); e.preventDefault(); return; }
   if (e.code === 'Escape' && !keypadOpen) { toggleMenu(); e.preventDefault(); return; }
@@ -463,7 +517,7 @@ addEventListener('keydown', (e) => {
   if (n) { pickLoot(Number(n[1]) - 1); return; }
   if (a === 'ping') pingAt('mouse'); else if (a) act(a);
 });
-addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === S.keys.voice) voiceKey(false); });
+addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === S.keys.voice) voiceKey(false); if (e.code === S.keys.voiceSq) voiceKey(false, true); });
 addEventListener('blur', dropKeys);
 addEventListener('resize', () => menu.redraw());
 addEventListener('mousedown', (e) => { if (menu.open && menu.bind('keys', 'Mouse' + e.button)) { e.preventDefault(); e.stopPropagation(); eatClick = true; setTimeout(() => { eatClick = false; }, 400); } }, true);
@@ -479,7 +533,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (a === 'ping' || (!a && e.button === 1)) pingAt('mouse');   // middle click pings too
   else if (a) act(a);
 });
-addEventListener('mouseup', (e) => { keys['Mouse' + e.button] = false; if (S.keys.voice === 'Mouse' + e.button) voiceKey(false); });
+addEventListener('mouseup', (e) => { keys['Mouse' + e.button] = false; if (S.keys.voice === 'Mouse' + e.button) voiceKey(false); if (S.keys.voiceSq === 'Mouse' + e.button) voiceKey(false, true); });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => {
   if (!inGame || keypadOpen || perk.open || performance.now() - wheelT < 110) return;
@@ -1314,7 +1368,7 @@ function drawPerkList(list, vw, vh) {
 // Three branches, bought from the top down with cannon points (one per XP level).
 const CANNON = [
   ['PEA SHOOTER', ['Hot rounds', 'Double damage'], ['Fast barrel', 'Fires 65% faster'], ['Twin barrels', 'Shoots two zombies at once'], ['Burning rounds', 'Sets what it hits on fire']],
-  ['RAILGUN', ['Railgun blast', 'A beam through the crowd every 15 s'], ['Triple lock', 'Three lasers, three beams'], ['Overcharge', 'Bigger beams and explosions'], ['Quick coils', 'Every 10 s instead of 15']],
+  ['RAILGUN', ['Railgun blast', 'Fire a beam through the crowd. Charges in 15 s'], ['Triple lock', 'Three lasers, three beams'], ['Overcharge', 'Bigger beams and explosions'], ['Quick coils', 'Charges in 10 s instead of 15']],
   ['SUPPORT', ['Long sight', 'Spots zombies from farther away'], ['Shield spark', 'Its kills can drop an overshield'], ['Guardian', "Keeps shooting while you're down"], ['Shared shield', 'Your overshield covers teammates near you']],
 ];
 const tree = { open: false, sel: 0, key: '' };
@@ -1322,6 +1376,13 @@ function toggleTree(on = !tree.open) {
   tree.open = on; tree.key = '';
   $('tree').classList.toggle('hidden', !on);
   if (on) drawTree();
+}
+// The railgun only fires when it's charged; the server checks that too.
+function fireRailgun() {
+  const p = me();
+  if (!p || p.dd || p.es) return;
+  if (p.cn[1] && p.rg >= 1 && !p.lk) send({ t: 'rail' });
+  else if (!p.lk) { beep(180, 0.08, 0.06, 'square', -60); if (!p.cn[1]) banners.push({ text: `No railgun yet: unlock it with ${btn('cannon')}`, life: 2 }); }
 }
 function buyCannon(b) { const p = me(); if (p && p.cp > 0 && p.cn[b] < 4) send({ t: 'cannon', b }); }
 function drawTree() {
@@ -1591,7 +1652,7 @@ function updateExploration() {
   for (const k of snap.keys) {
     if (k.e || k.eat || k.h || k.cr !== null) continue;
     live.add('k' + k.id);
-    if (near(k.x, k.y)) seen.set('k' + k.id, { kind: 'key', x: k.x, y: k.y, c: k.c, o: k.o });
+    if (near(k.x, k.y)) seen.set('k' + k.id, { kind: 'key', x: k.x, y: k.y, c: k.c, o: k.o, sq: k.sq });
     else if (seen.has('k' + k.id)) Object.assign(seen.get('k' + k.id), { x: k.x, y: k.y });
   }
   for (const id of seen.keys()) if (!live.has(id)) seen.delete(id);   // taken, opened or eaten
@@ -1665,8 +1726,7 @@ function drawMinimap(vw) {
   for (const it of seen.values()) {
     let label, color;
     if (it.kind === 'key') {
-      const owner = snap.p.find((p) => p.id === it.o);
-      label = it.o === null ? 'THE KEY' : it.o === myId ? 'YOUR KEY' : `${owner ? owner.n : 'Lost'}'s key`;
+      label = it.sq < 0 ? 'THE KEY' : it.sq === mySquad() ? 'YOUR SQUAD\'S KEY' : `${SQUAD_NAME[it.sq]} squad's key`;
       color = it.c;
     } else {
       label = FOUND_LABEL[it.kind] || WNAME[it.kind] || it.kind;
@@ -2072,7 +2132,40 @@ function drawKeypadPanel(k, t) {
   ctx.font = 'bold 13px ui-sans-serif, system-ui';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#c5e1a5';
-  ctx.fillText(snap.gate ? 'OPEN' : `${done}/${total} CODES`, k.x, k.y - 30);
+  ctx.fillText(snap.gate ? 'OPEN' : `${done}/${total} CODES`, k.x, k.y - 42);
+  // one light per squad: lit once that squad's key is in
+  if (total > 1) snap.keys.forEach((q, i) => {
+    const x = k.x + (i - (total - 1) / 2) * 16;
+    ellipse(x, k.y - 31, 6, 6, q.e ? q.c : '#15191a', q.c);
+  });
+}
+
+const SQUAD_NAME = ['Red', 'Blue', 'Green'];
+const mySquad = () => { const p = me(); return p ? p.sq : -1; };
+
+// The vault: a steel room with a key inside. Its door slides away when the lights come on.
+const VAULT_H = 80;
+function vaultParts() {
+  const v = map.vault, w = v.wall, d = { x: v.x + w, y: v.y + v.h - w, w: v.w - 2 * w, h: w };
+  return { door: d, walls: [{ x: v.x, y: v.y, w: v.w, h: w }, { x: v.x, y: v.y + w, w, h: v.h - w }, { x: v.x + v.w - w, y: v.y + w, w, h: v.h - w }] };
+}
+function drawVaultWall(q, color) {
+  w3.sides(q.x, q.y, q.w, q.h, 0, VAULT_H, '#5d6873', (p) => { p(0, 1, 6, 9, '#38414a'); p(0, 1, VAULT_H - 14, VAULT_H - 9, color); });
+  w3.atHeight(VAULT_H, () => { ctx.fillStyle = '#75818c'; ctx.fillRect(q.x, q.y, q.w, q.h); });
+  w3.rim(q.x, q.y, q.w, q.h, VAULT_H);
+}
+function drawVaultDoor(q, color) {
+  w3.sides(q.x, q.y, q.w, q.h, 0, VAULT_H - 8, '#48525c', (p) => { for (let i = 0; i < 6; i++) p(i / 6, i / 6 + 0.08, 0, 14, '#ffca28'); p(0.42, 0.58, 28, 50, color); });
+  w3.atHeight(VAULT_H - 8, () => { ctx.fillStyle = '#39424b'; ctx.fillRect(q.x, q.y, q.w, q.h); });
+}
+function drawVaultTop() {   // shut: a roof, so you can't see in
+  const v = map.vault;
+  w3.atHeight(VAULT_H, () => {
+    ctx.fillStyle = '#4c5762'; ctx.fillRect(v.x, v.y, v.w, v.h);
+    ctx.strokeStyle = v.color; ctx.lineWidth = 4; ctx.strokeRect(v.x + 8, v.y + 8, v.w - 16, v.h - 16);
+    ctx.textAlign = 'center'; ctx.fillStyle = v.color; ctx.font = 'bold 22px ui-sans-serif, system-ui'; ctx.fillText('VAULT', v.x + v.w / 2, v.y + v.h / 2);
+    ctx.font = 'bold 12px ui-sans-serif, system-ui'; ctx.fillText('NO POWER', v.x + v.w / 2, v.y + v.h / 2 + 20);
+  });
 }
 
 function drawKey(k, t) {
@@ -2090,12 +2183,12 @@ function drawKey(k, t) {
   ctx.fillStyle = '#111';
   ctx.fillRect(-7, -2, 10, 3);
   ctx.restore();
-  if (k.o === myId) {
+  if (k.sq >= 0) {
     ctx.font = 'bold 11px ui-sans-serif, system-ui';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff';
-    ctx.fillText('YOUR KEY', k.x, k.y - 16 + bob);
-  } else if (k.o === null) {
+    ctx.fillText(k.sq === mySquad() ? 'YOUR SQUAD\'S KEY' : `${SQUAD_NAME[k.sq].toUpperCase()} SQUAD'S KEY`, k.x, k.y - 16 + bob);
+  } else {
     ctx.font = 'bold 11px ui-sans-serif, system-ui';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd54f';
@@ -2617,11 +2710,38 @@ function ellipse(x, y, rx, ry, fill, stroke) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
 }
 
+// Each squad has its own outfit. The player's colour is on the parts you see from above.
+// Last One Out has no squads, so there the outfits are mixed.
+const OUTFIT = [
+  { cloth: '#3a3c3f', legs: '#2f3133', pack: '#26282b' },   // red: heavy armour and gas mask
+  { cloth: '#3f4a56', legs: '#37414c', pack: '#262d36' },   // blue: helmet, goggles and radio pack
+  { cloth: '#5a5a3e', legs: '#4c4b34', pack: '#6a5f46' },   // green: wide hat, scarf and big rucksack
+];
+const lookOf = (p) => (p.sq >= 0 ? p.sq : p.id) % 3;
+function drawHeadgear(look, c, hair, skin) {   // seen from above, facing right
+  const dark = shade(c, -0.45);
+  if (look === 0) {
+    for (const side of [-1, 1]) ellipse(8, side * 4.5, 2.8, 2.4, '#1c1e20', '#000');   // mask filters
+    ellipse(0, 0, 9, 8.4, '#33363a', '#0c0d0e');
+    ctx.fillStyle = c; roundRect(-8, -2.2, 15, 4.4, 2); ctx.fill();
+  } else if (look === 1) {
+    ctx.fillStyle = '#0d1418'; roundRect(4, -5.5, 5.5, 11, 2.5); ctx.fill();            // goggles
+    for (const side of [-1, 1]) ellipse(-0.5, side * 8.2, 3.4, 2, '#1c1e20');           // headset
+    ellipse(-0.5, 0, 8.4, 7.8, c, dark);
+    ctx.fillStyle = '#23282d'; ctx.fillRect(4.4, -1.8, 2.6, 3.6);
+  } else {
+    ellipse(0, 0, 13, 11.6, '#7a6e50', '#3b3424');                                      // brim
+    ellipse(-0.5, 0, 7.8, 7.2, c, dark);
+    ellipse(-0.5, 0, 5.8, 5.2, '#857857');
+  }
+}
+
 function drawSurvivor(p, v, t) {
+  const look = lookOf(p), fit = OUTFIT[look];
   const hair = HAIR[p.id % HAIR.length];
   const skin = SKIN[(p.id * 7 + 3) % SKIN.length];
-  const shirt = p.c;
-  const shirtDark = shade(p.c, -0.45);
+  const shirt = fit.cloth;
+  const shirtDark = shade(fit.cloth, -0.5);
   const gun = GUN[p.w] || GUN.pistol;
   const amp = v.amp || 0;                 // 0 standing, 1 full walk (eases in and out)
   const ph = v.phase || 0;
@@ -2641,7 +2761,7 @@ function drawSurvivor(p, v, t) {
     const lift = Math.max(0, -side * Math.cos(ph)) * amp; // the swinging foot lifts a little
     ctx.strokeStyle = '#000'; ctx.lineWidth = 8.5;        // trouser leg outline
     ctx.beginPath(); ctx.moveTo(0, side * 5.5); ctx.lineTo(fx * 0.8, side * 6); ctx.stroke();
-    ctx.strokeStyle = '#5a6b4c'; ctx.lineWidth = 6;       // trouser leg
+    ctx.strokeStyle = fit.legs; ctx.lineWidth = 6;       // trouser leg
     ctx.beginPath(); ctx.moveTo(0, side * 5.5); ctx.lineTo(fx * 0.8, side * 6); ctx.stroke();
     ellipse(fx + Math.sign(fx || 1) * 2, side * 6, 7 + lift * 1.5, 4 + lift * 0.7, '#6b4a2b', '#000');
   }
@@ -2659,12 +2779,21 @@ function drawSurvivor(p, v, t) {
     ctx.fillStyle = '#b71c1c'; roundRect(-17, -9, 9, 18, 4); ctx.fill();
     ctx.fillStyle = '#e57373'; ctx.fillRect(-15, -7, 2, 14);
   } else {
-    ctx.fillStyle = '#4e4a32'; roundRect(-16, -8, 8, 16, 3); ctx.fill();
-    ctx.fillStyle = '#3a3725'; ctx.fillRect(-15, -2, 6, 4);
+    if (look === 0) for (const side of [-1, 1]) ellipse(-12, side * 4, 4.5, 3.6, p.c, shade(p.c, -0.5));   // air tanks
+    else if (look === 1) {
+      ctx.fillStyle = fit.pack; roundRect(-17, -8, 9, 16, 3); ctx.fill();
+      ctx.fillStyle = p.c; ctx.fillRect(-16, -5, 2.5, 10);
+    } else {
+      ctx.fillStyle = fit.pack; roundRect(-20, -10, 12, 20, 4); ctx.fill();
+      ctx.fillStyle = p.c; roundRect(-15, -13, 6, 26, 3); ctx.fill();                   // bedroll
+    }
   }
 
   // torso / shoulders (armor plate shows as a vest)
   ellipse(-1, 0, 9, 14, shirt, shirtDark);
+  if (look === 0) for (const side of [-1, 1]) ellipse(-1, side * 12.5, 6.5, 5, p.c, shade(p.c, -0.5));   // shoulder plates
+  else if (look === 1) for (const side of [-1, 1]) { ctx.fillStyle = p.c; ctx.fillRect(-4, side * 13 - 2.2, 6.5, 4.4); }
+  else ellipse(2, 0, 8, 9.5, p.c, shade(p.c, -0.5));                                                       // scarf
   if (p.ar > 0) {
     ctx.fillStyle = 'rgba(96,125,139,0.9)';
     roundRect(-7, -9, 11, 18, 3); ctx.fill();
@@ -2754,13 +2883,10 @@ function drawSurvivor(p, v, t) {
   }
 
   w3.rise(v.x, v.y, 44, 75, 6, 6, shade(skin, -0.5), 1);
-  // head: hair seen from above, a bit of face toward the front
+  // head: each squad's helmet or hat, with a bit of face or mask toward the front
   ellipse(1, 0, 8.2, 8.2, '#000');
-  ellipse(1, 0, 7.5, 7.5, skin);
-  ctx.beginPath();
-  ctx.arc(0, 0, 7.5, Math.PI * 0.45, Math.PI * 1.55);
-  ctx.fillStyle = hair; ctx.fill();
-  ellipse(-1.5, 0, 5.5, 6.5, hair);
+  ellipse(1, 0, 7.5, 7.5, look === 2 ? skin : '#1f2123');
+  drawHeadgear(look, p.c, hair, skin);
   w3.sheen(9.5);
   ctx.restore();
 }
@@ -2768,11 +2894,11 @@ function drawSurvivor(p, v, t) {
 function drawDownedSurvivor(p, v, t, dead) {
   const hair = HAIR[p.id % HAIR.length];
   const skin = SKIN[(p.id * 7 + 3) % SKIN.length];
-  const shirt = dead ? '#555' : shade(p.c, -0.25);
+  const look = lookOf(p), shirt = dead ? '#555' : shade(OUTFIT[look].cloth, 0.15);
   ctx.save();
   ctx.translate(v.x, v.y);
   // blood pool
-  ellipse(0, 4, 20, 13, dead ? 'rgba(80,6,6,0.75)' : 'rgba(110,8,8,0.6)');
+  if (!p.by) ellipse(0, 4, 20, 13, dead ? 'rgba(80,6,6,0.75)' : 'rgba(110,8,8,0.6)');
   ctx.rotate(p.a + Math.PI / 2);
   // lying on their back: legs, torso, arms flung out, head
   ctx.lineCap = 'round';
@@ -2784,7 +2910,8 @@ function drawDownedSurvivor(p, v, t, dead) {
   ellipse(-17, 3, 2.8, 2.8, skin);
   ellipse(16, -9, 2.8, 2.8, skin);
   ellipse(0, -14, 6.5, 6.5, dead ? '#777' : skin);
-  ctx.beginPath(); ctx.arc(0, -14, 6.5, Math.PI, Math.PI * 2); ctx.fillStyle = hair; ctx.fill();
+  ctx.beginPath(); ctx.arc(0, -14, 6.5, Math.PI, Math.PI * 2); ctx.fillStyle = look === 2 ? hair : dead ? '#444' : look ? p.c : '#33363a'; ctx.fill();
+  if (!dead) { ctx.fillStyle = shade(p.c, -0.1); roundRect(-6, -6, 12, 6, 2); ctx.fill(); }   // squad colour on the chest
   if (!dead) {
     // propped up, holding out a pistol toward where they aim
     ctx.strokeStyle = shirt; ctx.lineWidth = 4.5;
@@ -2805,7 +2932,12 @@ function drawPlayer(p, v, t) {
     ctx.fillText(p.n, v.x, v.y - 26);
     return;
   }
-  if (p.dn) drawDownedSurvivor(p, v, t, false);
+  if (p.dn && p.by) {   // over a teammate's shoulder
+    const c = pview.get(p.by), up = w3.lift(v.x, v.y, 55);
+    ctx.save(); ctx.translate(up[0], up[1]);
+    drawDownedSurvivor({ ...p, a: (c ? c.a : p.a) + Math.PI / 2 }, v, t, false);
+    ctx.restore();
+  } else if (p.dn) drawDownedSurvivor(p, v, t, false);
   else drawSurvivor(p, v, t);
 
   if (p.ov > 0 && !p.dn) {
@@ -2826,16 +2958,16 @@ function drawPlayer(p, v, t) {
   ctx.font = 'bold 12px ui-sans-serif, system-ui';
   ctx.textAlign = 'center';
   ctx.fillStyle = p.c;
-  ctx.fillText(p.n, v.x + up[0], v.y - 24 + up[1]);
+  if (!p.by) ctx.fillText(p.n, v.x + up[0], v.y - 24 + up[1]);
   if (p.dn) {
-    ctx.strokeStyle = '#e53935'; ctx.lineWidth = 3;
+    ctx.strokeStyle = p.by ? '#ffb74d' : '#e53935'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(v.x, v.y, 22, -Math.PI / 2, -Math.PI / 2 + Math.min(1, p.bl / (p.bm || 30)) * Math.PI * 2); ctx.stroke();
     if (p.rv > 0) {
       ctx.strokeStyle = '#76ff03'; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(v.x, v.y, 28, -Math.PI / 2, -Math.PI / 2 + (p.rv / 3) * Math.PI * 2); ctx.stroke();
     }
     ctx.fillStyle = '#ff8a80';
-    ctx.fillText(Math.sin(t * 6) > 0 ? `DOWN! HOLD ${btn('interact')}` : `${p.bl}s`, v.x, v.y + 40);
+    ctx.fillText(p.by ? `${p.n}: ${p.bl}s` : Math.sin(t * 6) > 0 ? `DOWN! HOLD ${btn('interact')}` : `${p.bl}s`, v.x, v.y + 40);
   }
 }
 
@@ -3187,6 +3319,11 @@ function drawScene(t, vw, vh) {
   const d = map.door;
   if (!snap.gate) solid(d, DOOR_H, drawDoor);
   else { ctx.fillStyle = 'rgba(118,255,3,0.15)'; ctx.fillRect(d.x - 20, d.y, d.w + 40, d.h); }
+  if (map.vault) {
+    const v = map.vault, q = vaultParts();
+    if (snap.vo) for (const w of q.walls) solid(w, VAULT_H, () => drawVaultWall(w, v.color));
+    else solid(v, VAULT_H, () => { drawVaultWall({ x: v.x, y: v.y, w: v.w, h: v.h }, v.color); drawVaultDoor(q.door, v.color); drawVaultTop(); });
+  }
   const k = map.keypad;
   solid({ x: k.x - 16, y: k.y - 22, w: 32, h: 44 }, KEYPAD_H, () => drawKeypad(t));
 
@@ -3195,7 +3332,7 @@ function drawScene(t, vw, vh) {
   for (const pk of snap.pk) thing(pk[2], pk[3], () => drawPickup(pk));
   for (const key of snap.keys) thing(key.x, key.y, () => drawKey(key, t));
   for (const z of snap.z) { const v = zview.get(z[0]); if (v && (z[1] === 3 || inLight(v.x, v.y, 75))) thing(v.x, v.y, () => drawZombie(z, v, t)); }
-  for (const p of snap.p) { if (p.es) continue; const v = pview.get(p.id); if (v) thing(v.x, v.y, () => drawPlayer(p, v, t), 1); }
+  for (const p of snap.p) { if (p.es) continue; const v = pview.get(p.id); const n = items.length; if (v) thing(v.x, v.y, () => drawPlayer(p, v, t), 1); if (p.by && items.length > n) items[n].d = -1e9; }
 
   items.sort((a, b) => b.d - a.d);
   for (const it of items) {
@@ -3525,12 +3662,12 @@ function drawSlots(p, vw, vh) {
     ctx.fillText(WSHORT[g[0]], x + sw - 6, y + 11);
     ctx.fillStyle = g[1] >= 0 && g[1] < 10 ? '#ff8a80' : '#ffd54f'; ctx.fillText(g[1] < 0 ? '∞' : g[1], x + sw - 6, y + 24);
   }
-  // shoulder railgun: fires by itself when full
+  // shoulder railgun: when it's full, the button fires it
   {
-    const sx = vw / 2 - w / 2 - 100;
+    const sx = vw / 2 - w / 2 - 100, fire = p.rg >= 1 && !p.lk && (!p.cp || performance.now() % 3000 < 1800);   // takes turns with the upgrade hint
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(sx, y, 94, 28);
-    ctx.textAlign = 'left'; ctx.font = 'bold 10px ui-sans-serif, system-ui'; ctx.fillStyle = p.cp ? '#ffd54f' : p.lk ? '#ff5252' : p.rg >= 1 ? '#80d8ff' : '#cfd8cc';
-    ctx.fillText(p.cp ? `${btn('cannon')}: UPGRADE` : p.lk ? 'LOCKED ON' : p.rg >= 1 ? 'BLAST READY' : 'CANNON', sx + 5, y + 11);
+    ctx.textAlign = 'left'; ctx.font = 'bold 10px ui-sans-serif, system-ui'; ctx.fillStyle = fire ? '#80d8ff' : p.cp ? '#ffd54f' : p.lk ? '#ff5252' : '#cfd8cc';
+    ctx.fillText(fire ? `${btn('rail')}: FIRE` : p.cp ? `${btn('cannon')}: UPGRADE` : p.lk ? 'LOCKED ON' : 'CANNON', sx + 5, y + 11);
     bar(sx + 5, y + 17, 84, 6, Math.max(0, p.rg), p.lk ? '#ff1744' : '#40c4ff');
   }
   // throwables, with the one G throws picked out
@@ -3570,9 +3707,9 @@ function bar(x, y, w, h, frac, color, back = 'rgba(0,0,0,0.6)') {
 function objectiveTarget(mine) {
   if (snap.gate) return { x: map.exitZone.x + 120, y: map.door.y + map.door.h / 2, label: 'ESCAPE' };
   const carrying = snap.keys.some((k) => k.cr === myId && !k.e);
-  const myEaten = snap.keys.find((k) => (k.o === myId || k.o === null) && k.eat);
-  if (!carrying && myEaten && !myEaten.h && snap.boss) return { x: snap.boss.x, y: snap.boss.y, label: myEaten.o === null ? 'BOSS ATE THE KEY' : 'BOSS ATE YOUR KEY' };
-  if (carrying) return { x: map.keypad.x, y: map.keypad.y, label: 'KEYPAD' };
+  const myEaten = snap.keys.find((k) => (k.sq < 0 || k.sq === mine.sq) && k.eat);
+  if (!carrying && myEaten && !myEaten.h && snap.boss) return { x: snap.boss.x, y: snap.boss.y, label: myEaten.sq < 0 ? 'BOSS ATE THE KEY' : 'BOSS ATE YOUR KEY' };
+  if (carrying) return { x: map.keypad.x, y: map.keypad.y - 24, label: 'KEYPAD' };
   // Keys are never pointed out: players have to search the map for them.
   return null;
 }
@@ -3585,8 +3722,9 @@ function drawHud(t, dt, vw, vh) {
   // top-left team list
   let y = 24;
   const rh = snap.p.length > 6 ? 27 : 30;
+  const roster = [...snap.p].sort((a, b) => a.sq - b.sq);   // squads together
   ctx.font = 'bold 13px ui-sans-serif, system-ui';
-  for (const p of snap.p) {
+  for (const p of roster) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(12, y - 14, 266, 26);
     ctx.fillStyle = p.c;
@@ -3600,21 +3738,24 @@ function drawHud(t, dt, vw, vh) {
     ctx.font = 'bold 12px ui-sans-serif, system-ui';
     ctx.fillText((p.sc || 0).toLocaleString(), 272, y + 3);
     ctx.textAlign = 'left'; ctx.font = 'bold 13px ui-sans-serif, system-ui';
-    const hasKey = snap.mode === 'race' ? snap.keys.find((k) => k.cr === p.id) : snap.keys.find((k) => k.o === p.id);
+    const hasKey = snap.keys.find((k) => k.cr === p.id && !k.e);
     if (hasKey) {
       ctx.fillStyle = hasKey.e ? '#76ff03' : hasKey.cr !== null ? hasKey.c : 'rgba(255,255,255,0.2)';
       ctx.fillRect(126, y - 5, 8, 6);
     }
     if (voice.talking(p.id, p.id === myId)) {
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(280, y - 14, 26, 26);
-      ctx.strokeStyle = '#76ff03'; ctx.lineWidth = 2; ctx.strokeRect(12, y - 14, 294, 26);
-      ctx.fillStyle = '#fff'; ctx.fillText('🔊', 284, y + 3);
+      const only = voice.toSquad(p.id, p.id === myId), c = only ? p.c : '#76ff03';
+      ctx.fillStyle = '#141a16'; ctx.fillRect(218, y - 14, 60, 26);   // in place of the points while they talk
+      ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.strokeRect(12, y - 14, 266, 26);
+      ctx.fillStyle = c; ctx.fillText(only ? '🔊SQUAD' : '🔊ALL', 221, y + 3, 55);
     }
     y += rh;
   }
   ctx.font = 'bold 12px ui-sans-serif, system-ui';
-  ctx.fillStyle = voice.on ? '#76ff03' : '#8d988a';
-  ctx.fillText(voice.on ? (S.ptt ? `🎤 Hold ${btn('voice')} to talk` : `🎤 Mic on (${btn('voice')} to turn off)`) : `🎤 Mic off (${btn('voice')} to talk to your team)`, 14, y + 2);
+  const hasSquad = mySquad() >= 0;
+  ctx.fillStyle = !voice.on ? '#8d988a' : voice.squad && mine ? mine.c : '#76ff03';
+  ctx.fillText(voice.on && !S.ptt ? (voice.squad ? `🎤 SQUAD ONLY (${btn('voiceSq')} off, ${btn('voice')} everyone)` : `🎤 EVERYONE (${btn('voice')} off${hasSquad ? `, ${btn('voiceSq')} squad only` : ''})`)
+    : `🎤 ${S.ptt ? 'Hold' : 'Mic off:'} ${btn('voice')} everyone${hasSquad ? `, ${btn('voiceSq')} squad only` : ''}`, 14, y + 2);
   if (S.showFps) { ctx.fillStyle = '#ddd'; ctx.fillText(`${Math.round(fpsNow)} FPS`, 14, y + 20); }
 
   if (flash > 0.01) { ctx.fillStyle = `rgba(190,225,255,${flash})`; ctx.fillRect(0, 0, vw, vh); flash *= 0.82; }
@@ -3631,7 +3772,11 @@ function drawHud(t, dt, vw, vh) {
     const holder = snap.p.find((p) => snap.keys.some((k) => k.cr === p.id));
     const status = snap.gate ? 'GATE OPEN' : holder ? `${holder.n.toUpperCase()} HAS THE KEY` : snap.keys.some((k) => k.eat) ? 'THE BOSS ATE THE KEY' : 'NOBODY HAS THE KEY';
     ctx.fillText(`LAST ONE OUT  ·  ${status}`, vw / 2, 28);
-  } else ctx.fillText(`LEVEL ${snap.lv}  ·  PASSCODES ${done}/${snap.keys.length}`, vw / 2, 28);
+  } else {
+    const label = `LEVEL ${snap.lv}  ·  KEYS`, w0 = ctx.measureText(label).width, n = snap.keys.length;
+    ctx.fillText(label, vw / 2 - n * 11, 28);
+    snap.keys.forEach((k, i) => ellipse(vw / 2 - n * 11 + w0 / 2 + 16 + i * 22, 23, 7, 7, k.e ? k.c : 'rgba(0,0,0,0.5)', k.c));
+  }
   const w = snap.wave;
   ctx.font = 'bold 20px ui-sans-serif, system-ui';
   const mineEsc = me() && me().es;
@@ -3644,7 +3789,7 @@ function drawHud(t, dt, vw, vh) {
   } else if (w.s === 'calm') {
     const urgent = w.t < 6;
     ctx.fillStyle = urgent && Math.sin(t * 10) > 0 ? '#ff5252' : '#ffca28';
-    ctx.fillText(`${w.b === 1 ? 'BIG BOSS' : w.i === 0 ? 'SWARM' : 'NEXT SWARM'} IN ${Math.ceil(w.t)}s`, vw / 2, 56);
+    ctx.fillText(`${w.b === 1 ? 'BIG BOSS' : `SWARM ${w.i + 1}`} IN ${Math.ceil(w.t)}s`, vw / 2, 56);
   } else {
     ctx.fillStyle = '#ff5252';
     ctx.fillText(`SWARM ${w.i}  ·  ${w.left} LEFT`, vw / 2, 56);
@@ -3734,7 +3879,9 @@ function drawHud(t, dt, vw, vh) {
     else { ctx.fillStyle = '#666'; ctx.fillText('none: find armor or loot crates', bx + 64, by + 24); }
     ctx.font = 'bold 22px ui-sans-serif, system-ui';
     ctx.fillStyle = '#fff';
-    ctx.fillText(`${WNAME[mine.w]}  ${mine.w === 'pistol' ? '∞' : mine.am}`, bx, by + 56);
+    const mg = mine.mg || [0, 0, -1], left = mine.w === 'pistol' ? '∞' : mg[1] ? mine.am - mg[0] : mine.am;
+    ctx.fillText(mg[1] ? `${WNAME[mine.w]}  ${mg[0]} / ${left}` : `${WNAME[mine.w]}  ${left}`, bx, by + 56);
+    if (mg[2] >= 0) bar(bx, by + 62, 274, 4, mg[2], '#ffd54f');   // reloading
     ctx.font = '12px ui-sans-serif, system-ui';
     ctx.fillStyle = '#ffd54f';
     const u = mine.up || { dmg: 0, rate: 0, mag: 0 };
@@ -3757,9 +3904,9 @@ function drawHud(t, dt, vw, vh) {
     ctx.fillStyle = '#bbb';
     ctx.fillText('PASSCODE: TYPE IT INTO THE GATE KEYPAD', cx, cy - 16);
     codes.forEach((c, i) => {
-      const owner = snap.p.find((p) => p.id === c.o);
+      const key = snap.keys.find((k) => k.sq === c.sq);
       ctx.font = 'bold 26px ui-monospace, Menlo, monospace';
-      ctx.fillStyle = owner ? owner.c : '#fff';
+      ctx.fillStyle = key ? key.c : '#fff';
       ctx.fillText(c.code.split('').join(' '), cx, cy + 14 + i * 30);
     });
   }
@@ -3804,15 +3951,17 @@ function drawHud(t, dt, vw, vh) {
   if (mine && !mine.dn && !mine.dd) {
     const v = pview.get(myId);
     let prompt = null;
-    const downed = snap.p.find((p) => p.dn && p.id !== myId && Math.hypot(p.x - mine.x, p.y - mine.y) < 60);
+    const downed = snap.p.find((p) => p.dn && !p.by && p.id !== myId && Math.hypot(p.x - mine.x, p.y - mine.y) < 60);
     const E = btn('interact');
-    if (downed) prompt = `Hold ${E} to revive ${downed.n}`;
+    if (mine.cy) prompt = `Carrying ${(snap.p.find((p) => p.id === mine.cy) || {}).n}. ${btn('carry')} puts them down`;
+    else if (downed) prompt = `Hold ${E} to revive ${downed.n}` + (snap.mode === 'race' ? '' : `, or ${btn('carry')} to carry them`);
+    else if (map.vault && !snap.vo && mine.x > map.vault.x - 60 && mine.x < map.vault.x + map.vault.w + 60 && mine.y > map.vault.y - 60 && mine.y < map.vault.y + map.vault.h + 70) prompt = 'The vault is locked. Repair the fuse box to get the power back';
     else if (nearKeypad() && !keypadOpen) prompt = snap.gate ? 'Gate is open, get through!' : `Press ${E} to use the keypad`;
     else if (!snap.pw[2] && Math.hypot(snap.pw[0] - mine.x, snap.pw[1] - mine.y) < 60) {
       const [, , , fuse, batt] = snap.pw, fits = (fuse && mine.pt.includes('fuse')) || (batt && mine.pt.includes('carbatt'));
       prompt = fits ? `Press ${E} to fit the part` : fuse || batt ? `Fuse box: find a ${[fuse && 'fuse', batt && 'car battery'].filter(Boolean).join(' and a ')}` : `Hold ${E} to repair it and turn the lights on`;
     }
-    else if (snap.cr.some((c) => Math.hypot(c[1] - mine.x, c[2] - mine.y) < 50)) prompt = mine.op > 0 ? 'Opening…' : `Hold ${E} to open the loot crate`;
+    else if (snap.cr.some((c) => Math.hypot(c[1] - mine.x, c[2] - mine.y) < 88)) prompt = mine.op > 0 ? 'Opening…' : `Hold ${E} to open the loot crate`;
     else if (swapFor) prompt = `Press ${E} to swap ${mine.w === 'pistol' ? 'a gun' : WNAME[mine.w]} for ${WNAME[swapFor[1]]}`;
     if (mine.cv && !prompt) prompt = 'HIDDEN: the dead can\'t find you in this light. Watch for the one or two that do';
     if (mine.hk) prompt = `HOOKED! Mash ${E} to break free`;
@@ -3830,13 +3979,13 @@ function drawHud(t, dt, vw, vh) {
     ctx.fillText(`YOU'RE DOWN: ${mine.bl}s`, vw / 2, vh / 2 - 60);
     ctx.font = '15px ui-sans-serif, system-ui';
     ctx.fillStyle = '#ddd';
-    ctx.fillText(mine.sw ? `SECOND WIND: getting back up in ${Math.ceil(mine.sw)}s…` : mine.ls > 0 ? `LAST STAND! Your gun still works for ${Math.ceil(mine.ls)}s` : `You can still aim and shoot your pistol. A teammate must hold ${btn('interact')} next to you`, vw / 2, vh / 2 - 34);
-  } else if (mine && mine.dd) {
+    ctx.fillText(mine.by ? `${(snap.p.find((p) => p.id === mine.by) || {}).n} is carrying you. You bleed at half speed` : mine.sw ? `SECOND WIND: getting back up in ${Math.ceil(mine.sw)}s…` : mine.ls > 0 ? `LAST STAND! Your gun still works for ${Math.ceil(mine.ls)}s` : `You can still aim and shoot your pistol. A teammate must hold ${btn('interact')} next to you`, vw / 2, vh / 2 - 34);
+  } else if (mine && mine.dd && snap.st !== 'intermission') {
     ctx.font = 'bold 24px ui-sans-serif, system-ui';
     ctx.fillStyle = '#bbb';
     ctx.fillText('YOU DIED: SPECTATING', vw / 2, vh / 2 - 60);
     ctx.font = '15px ui-sans-serif, system-ui';
-    ctx.fillText('You come back if your team escapes this level', vw / 2, vh / 2 - 34);
+    ctx.fillText(snap.mode === 'race' ? 'You are out of this round' : 'You come back next level if anyone escapes this one', vw / 2, vh / 2 - 34);
   }
 
   if (snap.st === 'intermission') {

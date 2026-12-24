@@ -8,9 +8,9 @@ export const PRESETS = {
 export const ACTIONS = [
   // id, label, key or mouse button, controller button
   ['up', 'Move up', 'KeyW', null], ['down', 'Move down', 'KeyS', null], ['left', 'Move left', 'KeyA', null], ['right', 'Move right', 'KeyD', null],
-  ['sprint', 'Sprint', 'ShiftLeft', 10], ['shoot', 'Shoot', 'Mouse0', 7], ['interact', 'Use / revive / repair', 'KeyE', 0], ['throw', 'Throw (shield, grenade, Molotov)', 'KeyG', 6], ['nextThrow', 'Switch throwable', 'KeyT', 14], ['swap', 'Next weapon', 'KeyQ', 3],
+  ['sprint', 'Sprint', 'ShiftLeft', 10], ['shoot', 'Shoot', 'Mouse0', 7], ['interact', 'Use / revive / repair', 'KeyE', 0], ['throw', 'Throw (shield, grenade, Molotov)', 'KeyG', 6], ['rail', 'Fire the railgun', 'Mouse2', 5], ['nextThrow', 'Switch throwable', 'KeyT', 14], ['swap', 'Next weapon', 'KeyQ', 3], ['reload', 'Reload', 'KeyR', null], ['carry', 'Carry a downed teammate', 'KeyZ', null],
   ['slot1', 'Weapon 1 (pistol)', 'Digit1', null], ['slot2', 'Weapon 2', 'Digit2', null], ['slot3', 'Weapon 3', 'Digit3', null], ['slot4', 'Weapon 4', 'Digit4', null], ['slot5', 'Weapon 5', 'Digit5', null],
-  ['light', 'Flashlight', 'KeyF', 4], ['ping', 'Ping', 'KeyC', 12], ['skill', 'Use a skill point', 'KeyX', 2], ['cannon', 'Shoulder cannon skills', 'KeyB', 1], ['voice', 'Voice chat', 'KeyV', 11], ['music', 'Music on/off', 'KeyM', 8],
+  ['light', 'Flashlight', 'KeyF', 4], ['ping', 'Ping', 'KeyC', 12], ['skill', 'Use a skill point', 'KeyX', 2], ['cannon', 'Shoulder cannon skills', 'KeyB', 1], ['voice', 'Voice chat: everyone', 'KeyV', 11], ['voiceSq', 'Voice chat: my squad only', 'KeyH', null], ['music', 'Music on/off', 'KeyM', 8],
 ];
 const freshKeys = () => Object.fromEntries(ACTIONS.map((a) => [a[0], a[2]]));
 const freshPad = () => Object.fromEntries(ACTIONS.filter((a) => a[3] !== null).map((a) => [a[0], a[3]]));
@@ -132,8 +132,8 @@ export class SettingsMenu {
     const v = this.h.voice;
     const mic = el('button', v.on ? 'on' : '', v.on ? 'On' : 'Off');
     mic.onclick = async () => { await this.h.micToggle(); if (this.open) this.draw(true); };
-    this.row('Microphone', v.on ? 'Your team can hear you' : 'Nobody can hear you', mic);
-    this.choice('Talk', S.ptt ? `Hold ${keyName(S.keys.voice)} to talk` : 'Sends your voice whenever you speak', 'ptt', [[false, 'Just talk'], [true, 'Hold a key']]);
+    this.row('Microphone', !v.on ? 'Nobody can hear you' : v.squad ? 'Only your squad can hear you' : 'Everyone can hear you', mic);
+    this.choice('Talk', S.ptt ? `Hold ${keyName(S.keys.voice)} to talk to everyone, ${keyName(S.keys.voiceSq)} for your squad only` : 'Sends your voice whenever you speak', 'ptt', [[false, 'Just talk'], [true, 'Hold a key']]);
     const others = this.h.players().filter((p) => !p.me && !p.bot);
     for (const p of others) {
       const b = el('button', v.isMuted(p.id) ? 'on' : '', v.isMuted(p.id) ? 'Muted' : 'Mute');

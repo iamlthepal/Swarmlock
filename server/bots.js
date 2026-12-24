@@ -143,8 +143,7 @@ function exploreGoal(room, p, b) {
 
 // ---------- decisions ----------
 function myKey(room, p) {
-  if (room.mode === 'race') return room.keys[0];
-  return room.keys.find((k) => k.owner === p.id);
+  return room.keyOf(p);
 }
 
 function chooseGoal(room, p, b, threat) {
@@ -158,7 +157,7 @@ function chooseGoal(room, p, b, threat) {
     return { kind: 'exit', x: ez.x + Math.min(120, ez.w / 2), y: Math.max(ez.y + 40, Math.min(ez.y + ez.h - 40, room.gate.y)) };
   }
   // 2. Revive a downed player nearby (anyone, rivals included in race mode).
-  const downed = players.filter((d) => d.downed && d !== p)
+  const downed = players.filter((d) => d.downed && !d.by && d !== p)
     .sort((a, c) => d2(p, a) - d2(p, c))[0];
   if (downed && d2(p, downed) < 900 * 900) return { kind: 'revive', x: downed.x, y: downed.y, who: downed };
   // 3. Carrying a key: take it to the keypad.
@@ -180,10 +179,7 @@ function chooseGoal(room, p, b, threat) {
   // 5. A key we're allowed to take, that we've seen.
   for (const m of b.mem.values()) {
     if (m.kind !== 'key') continue;
-    const k = m.ref;
-    const owner = room.players.get(k.owner);
-    const allowed = k.owner === null || k.owner === p.id || !owner || owner.dead;
-    if (allowed) return { kind: 'key', x: m.x, y: m.y };
+    if (room.mayTake(p, m.ref)) return { kind: 'key', x: m.x, y: m.y };
   }
   // 6. Useful pickups and crates we've seen close by.
   let best = null, bd = Infinity;
