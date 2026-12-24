@@ -139,7 +139,8 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - `server/city.js`: builds the Dead City
 - `server/bots.js`: AI survivors
 - `public/voice.js`, `mic-worklet.js`: voice chat. `sounds.js`: gun sounds. `settings.js`: the menu
-- `download` branch: the Windows installer for the 3D version. Its Unity project isn't in this repo
+- `download` branch: the Windows installer for the 3D version
+- `unity-source` branch: the Unity project for the 3D version (Unity 6000.7.1f1, needs Git LFS)
 - `public/`: the browser client (canvas rendering, HUD, sound)
 
 ## Before releasing on Steam
