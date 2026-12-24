@@ -136,7 +136,8 @@ server.on('error', (err) => {
   throw err;
 });
 
-server.listen(PORT, () => {
+// HOST=127.0.0.1 keeps it to this computer only (the 3D game's "Play on my PC").
+server.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`Swarmlock server running`);
   console.log(`  This computer:   http://localhost:${PORT}`);
   if (PUBLIC_URL) console.log(`  Anywhere:        ${PUBLIC_URL}`);

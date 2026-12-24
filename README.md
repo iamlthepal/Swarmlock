@@ -10,13 +10,20 @@ There are two modes, and the host picks one in the lobby:
 - **Last One Out (up to 10 players):** there's 1 key for everyone. Whoever finds it can open the gate, and the first player through wins. The gate then stays open for 10 seconds so others can escape for 2nd, 3rd and so on. Players can't shoot each other. A knocked-down player drops the key, and anyone can revive them, rivals included. The race ends when the gate closes or when nobody left behind is still standing.
 
 ## Download the 3D version (Windows)
-1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (266 MB). While this repo is private, you need to be signed in to GitHub and invited.
+1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (about 300 MB). While this repo is private, you need to be signed in to GitHub and invited.
 2. Run it, click **Install**, then **Play**. It isn't signed, so Windows may warn you: click **More info**, then **Run anyway**.
-3. Enter the 5-letter code from the host. The host's server has to be running.
+3. Pick how to play:
+   - **Play on my PC:** starts a game server on your own PC, for you alone or with bots. Nothing else to set up, and it closes with the game. Only you can reach it.
+   - **Join a friend:** enter the 5-letter code from the host. The host's server has to be running.
+   - **Host for friends:** opens a lobby on the shared server and gives you a code to send.
 
-To update, download the setup file again and run it. **Voice chat only works in the browser version for now.**
+To update, download the setup file again and run it. Close the game first.
 
-## What's new in v0.2.0
+## What's new in v0.3.0
+- **Play on my PC:** the 3D version now comes with its own server, so you can play alone or with bots when nobody is hosting.
+- **Voice chat in the 3D version,** with squad and public channels. 3D and browser players can hear each other.
+
+## What was new in v0.2.0
 - **Squad co-op:** pick red, blue or green in the lobby, with one key per squad playing.
 - **Three key challenges, shuffled every level:** one key is inside the boss, one is locked in a vault until the power is back on, and one is carried by the swarm.
 - **Growing horde:** every key entered brings more zombies and makes later swarms bigger.
@@ -50,8 +57,8 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Shift**: sprint
 - **F**: flashlight on/off
 - **C** or middle-click: ping
-- **X**: use a skill point. **B**: shoulder cannon skill tree
-- **V**: talk to everyone. **H**: talk to your squad only (browser version). In the 3D version, **V** switches between first person and overhead
+- **X**: use a skill point. **B**: shoulder cannon skill tree (**F1–F3** in the 3D version)
+- **Voice:** in the browser, **V** talks to everyone. In the 3D version it's **B**, and **V** switches between first person and overhead. **H** talks to your squad only in both
 - **Right click**: fire the railgun, once you've unlocked it
 - **Esc**: menu (graphics, brightness, sound, voice, key binding)
 - **E**: revive a downed teammate (hold), open a loot crate (hold), repair the fuse box (hold), break out of a hook (mash), use the gate keypad
@@ -86,7 +93,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
   - In race mode they compete for the key too.
   - Bots count toward the swarm size, just like players. If every human leaves, the room closes.
 - **Pings:** press **C** or middle-click (D-pad ▲ on a controller) to mark a spot for the team. The ping snaps to what you point at: a key, crate, item, zombie, boss, downed teammate or the gate. Only things you've actually seen can be pinged, so pings can't reveal hidden keys. A downed player's ping calls for help. Pings show a label and distance, an arrow at the screen edge when off screen, and a dot on the minimap.
-- **Voice chat (browser version):** built in and off until you turn your mic on (lobby button or V). Talk to everyone or only to your squad. Names light up when someone talks, clicking a name mutes them for you, and push-to-talk is in the menu.
+- **Voice chat:** built in and off until you turn your mic on. Talk to everyone or only to your squad. Names light up when someone talks, clicking a name mutes them for you, and push-to-talk is in the menu.
 - **Keys (co-op):** one per squad, in the squad's color. Anyone in that squad can carry it. If the whole squad is dead, any other squad can take it.
 - **Growing horde (co-op):** each key entered sends extra zombies right away and makes every swarm 25% bigger.
 - **Passcodes:** each code is shown only to the player carrying that key.
