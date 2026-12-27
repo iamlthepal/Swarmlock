@@ -19,6 +19,15 @@ There are two modes, and the host picks one in the lobby:
 
 To update, download the setup file again and run it. Close the game first.
 
+## Download the 3D version (Mac, test version)
+This one hasn't been tried on a real Mac yet, so it may not work. It's made for Apple and Intel Macs with macOS 12 or later.
+
+1. Download [Swarmlock3D-Mac.zip](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Mac.zip) (about 370 MB), open it, and move **Swarmlock 3D** to Applications.
+2. Open the app. macOS will block it the first time, because it isn't approved by Apple. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+3. Pick how to play, as on Windows. **Play on my PC** is called **Play on my Mac**.
+
+Mac players can't hear browser players in voice chat yet.
+
 ## What's new in v0.3.0
 - **Play on my PC:** the 3D version now comes with its own server, so you can play alone or with bots when nobody is hosting.
 - **Voice chat in the 3D version,** with squad and public channels. 3D and browser players can hear each other.
