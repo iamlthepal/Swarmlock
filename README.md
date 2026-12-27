@@ -10,7 +10,7 @@ There are two modes, and the host picks one in the lobby:
 - **Last One Out (up to 10 players):** there's 1 key for everyone. Whoever finds it can open the gate, and the first player through wins. The gate then stays open for 10 seconds so others can escape for 2nd, 3rd and so on. Players can't shoot each other. A knocked-down player drops the key, and anyone can revive them, rivals included. The race ends when the gate closes or when nobody left behind is still standing.
 
 ## Download the 3D version (Windows)
-1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (about 300 MB). While this repo is private, you need to be signed in to GitHub and invited.
+1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (about 300 MB). You don't need a GitHub account.
 2. Run it, click **Install**, then **Play**. It isn't signed, so Windows may warn you: click **More info**, then **Run anyway**.
 3. Pick how to play:
    - **Play on my PC:** starts a game server on your own PC, for you alone or with bots. Nothing else to set up, and it closes with the game. Only you can reach it.
