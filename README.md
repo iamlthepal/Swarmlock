@@ -10,7 +10,7 @@ There are two modes, and the host picks one in the lobby:
 - **Last One Out (up to 10 players):** there's 1 key for everyone. Whoever finds it can open the gate, and the first player through wins. The gate then stays open for 10 seconds so others can escape for 2nd, 3rd and so on. Players can't shoot each other. A knocked-down player drops the key, and anyone can revive them, rivals included. The race ends when the gate closes or when nobody left behind is still standing.
 
 ## Download the 3D version (Windows)
-1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Setup.exe) (about 300 MB). You don't need a GitHub account.
+1. Download [Swarmlock3D-Setup.exe](https://github.com/iamlthepal/Swarmlock/releases/latest/download/Swarmlock3D-Setup.exe) (about 300 MB). You don't need a GitHub account.
 2. Run it, click **Install**, then **Play**. It isn't signed, so Windows may warn you: click **More info**, then **Run anyway**.
 3. Pick how to play:
    - **Play on my PC:** starts a game server on your own PC, for you alone or with bots. Nothing else to set up, and it closes with the game. Only you can reach it.
@@ -22,7 +22,7 @@ To update, download the setup file again and run it. Close the game first.
 ## Download the 3D version (Mac, test version)
 This one hasn't been tried on a real Mac yet, so it may not work. It's made for Apple and Intel Macs with macOS 12 or later.
 
-1. Download [Swarmlock3D-Mac.zip](https://github.com/iamlthepal/Swarmlock/raw/download/Swarmlock3D-Mac.zip) (about 370 MB), open it, and move **Swarmlock 3D** to Applications.
+1. Download [Swarmlock3D-Mac.zip](https://github.com/iamlthepal/Swarmlock/releases/latest/download/Swarmlock3D-Mac.zip) (about 370 MB), open it, and move **Swarmlock 3D** to Applications.
 2. Open the app. macOS will block it the first time, because it isn't approved by Apple. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 3. Pick how to play, as on Windows. **Play on my PC** is called **Play on my Mac**.
 
