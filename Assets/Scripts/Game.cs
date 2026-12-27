@@ -35,7 +35,7 @@ public class Game : MonoBehaviour {
     // Friends always meet on the online server. When that server runs on this very PC, it is reached directly instead of through the internet.
     public bool own; bool online; System.Threading.Tasks.Task<string> finding; public bool Busy => net != null || finding != null;
     void Connect(bool mine, string first) {
-        if (Busy) return; if (Arg("-name") == null) PlayerPrefs.SetString("name", playerName); err = ""; pendingFirst = first; own = mine; online = !mine && server == ""; status = mine ? "Starting the game on this PC..." : "Connecting...";
+        if (Busy) return; if (Arg("-name") == null) PlayerPrefs.SetString("name", playerName); err = ""; pendingFirst = first; own = mine; online = !mine && server == ""; status = mine ? "Starting the game on this " + OwnServer.PC + "..." : "Connecting...";
         if (!mine && server != "") { Open(server); return; } string dir = OwnServer.Folder; finding = System.Threading.Tasks.Task.Run(() => mine ? OwnServer.Start(dir) : OwnServer.Info(3000, 700).Contains("\"public\":\"https" + PUBLIC_SERVER.Substring(3) + "\"") ? LOCAL_SERVER : PUBLIC_SERVER);
     }
     void Found() { if (finding == null || !finding.IsCompleted) return; var f = finding; finding = null; if (f.IsFaulted) ToMenu(f.Exception.GetBaseException().Message); else { Debug.Log("SERVER " + f.Result); Open(f.Result); } }
@@ -153,7 +153,7 @@ public class Game : MonoBehaviour {
     public bool NearKeypad => Me != null && world.level != null && Vector2.Distance(new Vector2(Me["x"].F, Me["y"].F), new Vector2(world.level["keypad"]["x"].F, world.level["keypad"]["y"].F)) < 80;
     void Update() {
         float dt = Mathf.Min(Time.deltaTime, .1f); fps = Mathf.Lerp(fps, 1 / Mathf.Max(Time.unscaledDeltaTime, .0001f), .05f);
-        if (net != null) { while (net != null && net.inbox.TryDequeue(out var m)) On(m); if (net != null && net.failed) { bool never = screen == "menu"; var e = never && online ? "The online server isn't running right now." + (OwnServer.There ? " You can still play on your PC." : " Ask the host to start it.") : net.error; net = null; ToMenu(e); } } Found();
+        if (net != null) { while (net != null && net.inbox.TryDequeue(out var m)) On(m); if (net != null && net.failed) { bool never = screen == "menu"; var e = never && online ? "The online server isn't running right now." + (OwnServer.There ? " You can still play on your " + OwnServer.PC + "." : " Ask the host to start it.") : net.error; net = null; ToMenu(e); } } Found();
         Talk(); long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); if (screen == "game") GameTick(dt); fx.Tick(dt); if (smooth != null && screen == "game" && MeS != null) smooth.Frame(Time.unscaledDeltaTime, nSnaps, zs.Count, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) / (float)System.Diagnostics.Stopwatch.Frequency, MeS.b.pos, zs); hurt = Mathf.MoveTowards(hurt, 0, dt * 2);
         if (shots != null && Time.time > shotT) { shotT += shotGap; ScreenCapture.CaptureScreenshot(Path.Combine(shots, playerName + "_" + shotN++ + ".png")); }
         if (quitAt > 0 && Time.time > statT) { statT += 5; Debug.Log(voice.Report()); Debug.Log($"STAT t={Time.time:0} screen={screen} snaps={nSnaps} people={people.Count} zombies={zs.Count} fp={fp.Active} rule={fp.rule} warned={fp.warned} drift={(MeS != null ? (pred.Pos - World.V(Me["x"].F, Me["y"].F)).magnitude : 0):0.00} fps={fps:0} hp={Me?["hp"].I} kills={Me?["k"].I} pos={MeS?.b.pos}"); }
