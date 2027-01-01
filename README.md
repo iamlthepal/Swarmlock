@@ -20,7 +20,7 @@ There are two modes, and the host picks one in the lobby:
 To update, download the setup file again and run it. Close the game first.
 
 ## Download the 3D version (Mac, test version)
-This one hasn't been tried on a real Mac yet, so it may not work. It's made for Apple and Intel Macs with macOS 12 or later.
+It's made for Apple and Intel Macs with macOS 12 or later. It has been tested on a Mac with an Apple chip, where it starts and plays, but not yet on an Intel Mac or through a full run.
 
 1. Download [Swarmlock3D-Mac.zip](https://github.com/iamlthepal/Swarmlock/releases/latest/download/Swarmlock3D-Mac.zip) (about 370 MB), open it, and move **Swarmlock 3D** to Applications.
 2. Open the app. macOS will block it the first time, because it isn't approved by Apple. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
