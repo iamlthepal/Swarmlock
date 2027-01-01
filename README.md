@@ -28,11 +28,11 @@ It's made for Apple and Intel Macs with macOS 12 or later. It has been tested on
 
 Mac players can't hear browser players in voice chat yet.
 
-## What's new in v0.4.0 (Mac)
+## What's new in v0.4.0
 - **Controller support in the 3D version,** for Xbox and PlayStation controllers. See [Controls](#controls).
 - **New shoulder cannon keys:** 7, 8 and 9, because Macs keep F1–F3 for themselves.
 
-The Windows download is still v0.3.0. An updated one will follow.
+The Windows version of v0.4.0 hasn't been tried on a Windows PC yet. If it gives you trouble, use [v0.3.0](https://github.com/iamlthepal/Swarmlock/releases/tag/v0.3.0).
 
 ## What was new in v0.3.0
 - **Play on my PC:** the 3D version now comes with its own server, so you can play alone or with bots when nobody is hosting.
@@ -72,7 +72,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Shift**: sprint
 - **F**: flashlight on/off
 - **C** or middle-click: ping
-- **X**: use a skill point. **B**: shoulder cannon skill tree. In the 3D version, **7** upgrades the pea shooter, **8** the railgun and **9** support (**F1–F3** also work, and are the only keys for this in the Windows download for now)
+- **X**: use a skill point. **B**: shoulder cannon skill tree. In the 3D version, **7** upgrades the pea shooter, **8** the railgun and **9** support (**F1–F3** also work)
 - **Voice:** in the browser, **V** talks to everyone. In the 3D version it's **B**, and **V** switches between first person and overhead. **H** talks to your squad only in both
 - **Right click**: fire the railgun, once you've unlocked it
 - **Esc**: menu (graphics, brightness, sound, voice, key binding)
@@ -95,7 +95,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 
 **Controller in the 3D version (Xbox or PlayStation):**
 
-This is new in the v0.4.0 Mac download. The Windows download doesn't have it yet. So far it has only been tested with simulated input, not with a real controller.
+This is new in v0.4.0. So far it has only been tested on a Mac with simulated input, not with a real controller or on a Windows PC.
 
 | Xbox | PlayStation | Does |
 |---|---|---|
