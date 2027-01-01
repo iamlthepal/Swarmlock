@@ -36,10 +36,10 @@ public class FirstPerson {
         if (gun == null) return; shotSide = side; float p = Power(w); (side < 0 && gun2 != null ? gun2 : gun).Fire(); kickVel += new Vector3(Random.Range(-.12f, .12f), .1f, -1.5f) * p; kickUpVel += 95 * p; rollVel += Random.Range(-60, 60) * p; pitchKick += p * .35f;
         if (w != "crossbow" && w != "flamer") flash.Fire(Muzzle, w == "tesla" ? new Color(.35f, .75f, 1) : new Color(1, .8f, .5f), w == "shotgun" || w == "magnum" || w == "rifle" || w == "launcher" ? .30f : .2f); if (w != "crossbow" && w != "flamer" && w != "tesla" && w != "magnum" && w != "launcher") flash.Casing((side < 0 && gun2 != null ? gun2 : gun).Port, g.cam.transform, w == "shotgun");
     }
-    float pitchKick; public void Throw() => throwT = 0; public void Reload(float T) { gun?.Reload(T); gun2?.Reload(T); }
+    float pitchKick, dip; public void Throw() => throwT = 0; public void Reload(float T) { gun?.Reload(T); gun2?.Reload(T); }
     // Where your crosshair's line ends for a bullet flying this way: the first zombie, wall or bit of ground.
     public Vector3 HitPoint(Vector3 feet, Vector3 dir, IEnumerable<Body> zombies, Predict walls, float spread) {
-        var from = Eye; float slope = Mathf.Tan((pitch - pitchKick + spread) * Mathf.Deg2Rad), d = walls.Ray(feet, dir, 26), up = from.y - feet.y; if (slope > .001f) d = Mathf.Min(d, up / slope); Body hit = null;
+        feet.y = 0; var from = Eye; float slope = Mathf.Tan((pitch - pitchKick + spread) * Mathf.Deg2Rad), d = walls.Ray(feet + Vector3.up * walls.H, dir, 26), up = from.y - feet.y; if (slope > .001f) d = Mathf.Min(d, up / slope); Body hit = null;
         foreach (var z in zombies) { var v = z.pos - feet; v.y = 0; float along = Vector3.Dot(v, dir); if (along < .2f || along > d) continue; if ((v - dir * along).magnitude < .5f * z.root.localScale.x) { d = along; hit = z; } }
         float h = up - slope * d; if (hit != null) h = Mathf.Clamp(h, .35f, 1.65f * hit.root.localScale.y); return feet + dir * d + Vector3.up * Mathf.Max(h, .03f);
     }
@@ -55,7 +55,7 @@ public class FirstPerson {
         if (hidden != active || hiddenOwner != me) { if (hiddenOwner != null && hiddenOwner != me) Hide(hiddenOwner, false); Hide(me, active); hidden = active; hiddenOwner = me; }
         if (rig) { rig.gameObject.SetActive(active); fill.enabled = rim.enabled = shine.enabled = active; if (!active) flash.Off(); } var c = g.cam; c.fieldOfView = active ? fov : 42; c.nearClipPlane = active ? .04f : .3f; c.farClipPlane = 120; if (!active) return;
         Hide(me, true); Rig(me); bool dn = me.s["dn"].B; eye = Mathf.MoveTowards(eye, me.s["by"].I > 0 ? 1.75f : dn ? .55f : 1.62f, dt * 2.5f); float sp = Mathf.Clamp01(me.b.speed / 5); bob += me.b.speed * dt * 1.9f; sway = Mathf.Lerp(sway, 0, dt * 8); swayY = Mathf.Lerp(swayY, 0, dt * 8);
-        c.transform.position = me.b.pos + Vector3.up * (eye + Mathf.Sin(bob * 2) * .016f * sp) + Right * Mathf.Cos(bob) * .012f * sp + Random.insideUnitSphere * g.shake * g.shake * .12f; c.transform.rotation = Quaternion.Euler(pitch - pitchKick, yaw, (dn ? 14 : 0) - strafe * .5f); pitchKick = Mathf.Lerp(pitchKick, 0, 1 - Mathf.Exp(-11 * dt)); if (me.kick > .95f) lastShot = Time.time;
+        dip = Mathf.Max(dip * Mathf.Exp(-9 * dt), g.Landed * .16f); c.transform.position = me.b.pos + Vector3.up * (eye - dip + Mathf.Sin(bob * 2) * .016f * sp) + Right * Mathf.Cos(bob) * .012f * sp + Random.insideUnitSphere * g.shake * g.shake * .12f; c.transform.rotation = Quaternion.Euler(pitch - pitchKick, yaw, (dn ? 14 : 0) - strafe * .5f); pitchKick = Mathf.Lerp(pitchKick, 0, 1 - Mathf.Exp(-11 * dt)); if (me.kick > .95f) lastShot = Time.time;
         // springs: the gun jumps back and up with each shot, then settles
         float st = dt; while (st > 0) { float h = Mathf.Min(st, .008f); st -= h; kickVel += (-kickPos * 420 - kickVel * 26) * h; kickPos += kickVel * h; kickUpVel += (-kickUp * 300 - kickUpVel * 22) * h; kickUp += kickUpVel * h; rollVel += (-roll * 260 - rollVel * 20) * h; roll += rollVel * h; } kickPos = Vector3.ClampMagnitude(kickPos, .11f); kickUp = Mathf.Clamp(kickUp, -4, 16);
         runPose = Mathf.MoveTowards(runPose, me.b.speed > 6.2f && Time.time - lastShot > .35f ? 1 : 0, dt * 4.5f); float rp = Mathf.SmoothStep(0, 1, runPose), e = 1 - Mathf.Pow(1 - equip, 3), breathe = Mathf.Sin(Time.time * 1.5f); equip = Mathf.MoveTowards(equip, 1, dt * 2.8f); throwT += dt; float th = throwT < .55f ? Mathf.Sin(throwT / .55f * Mathf.PI) : 0;
@@ -92,10 +92,32 @@ public class Flash {
 }
 // Moves your own survivor straight away with the server's rules, then blends in any difference from the server.
 public class Predict {
+    // ----- jumping: the same rules and numbers as server/jump.js, so you land where the server says you do -----
+    class Low { public Rect r; public float top, low; public bool car; }
+    const float JUMP = 7.5f, GRAVITY = 20, AIR = .75f, STEP = .45f, HOLD = 12.5f; readonly List<Low> lows = new List<Low>(); float h, vz, want, serverH, apart, slide; bool air; public int jumps; public float landed;   // jumps: counted, and sent to the server; slide: evens out pulling yourself up
+    public float H => h + slide; public bool InAir => air; public void Jump() => want = .15f;
+    public static float Over(float h) => h > .3f ? h + .9f : 0;   // from up there you see and shoot over low things
+    static Low LowOf(J o) { float t = o["top"].F; bool car = o["kind"].S == "car"; return new Low { r = R(o), top = t, low = car ? .76f : t, car = car }; }
+    bool InWay(int i) => i >= lows.Count || lows[i].top <= 0 || h <= 0 || lows[i].low > h + STEP;
+    void Height(float x, float y, float dt, bool can) {
+        want -= dt; if (want > 0 && !air && can) { air = true; vz = JUMP; want = 0; jumps++; }
+        float ground = 0; if (h > 0 || vz > 0) foreach (var o in lows) {
+            if (o.top <= 0 || h <= 0 || o.low > h + STEP) continue; float dx = x - Mathf.Clamp(x, o.r.xMin, o.r.xMax), dy = y - Mathf.Clamp(y, o.r.yMin, o.r.yMax); if (dx * dx + dy * dy >= HOLD * HOLD) continue;
+            float t = Mathf.Clamp01(o.r.width >= o.r.height ? (x - o.r.xMin) / o.r.width : (y - o.r.yMin) / o.r.height); ground = Mathf.Max(ground, o.car && !(t > .22f && t < .75f) ? o.low : o.top);
+        }
+        float was = h;
+        if (air) { h += vz * dt - GRAVITY * dt * dt / 2; vz -= GRAVITY * dt; if (vz <= 0 && h <= ground) { landed = Mathf.Clamp01(-vz / 7); was = h; h = ground; slide += was - h; vz = 0; air = false; } }
+        else if (ground >= h - STEP) { h = ground; slide += was - h; } else { air = true; vz = 0; }
+        slide = Mathf.Abs(slide) < .002f ? 0 : slide * Mathf.Exp(-16 * dt);
+        // the server has the last word, once it has clearly settled somewhere else
+        apart = !air && Mathf.Abs(serverH - h) > .12f ? apart + dt : 0; if (apart > .4f) { slide += h - serverH; h = serverH; apart = 0; }
+    }
+    void Ground() { h = vz = want = slide = apart = 0; air = false; }
     Vector3 pos; bool has; readonly Queue<(float t, Vector3 p)> past = new Queue<(float, Vector3)>(); J level; readonly List<Rect> solids = new List<Rect>(); Rect door; public bool off;
-    public static bool Log; float logT, breath; Vector2 lastDir; bool lastSprint; bool tired; public static bool OldPredict; public void Reset() { has = tired = false; err = Vector3.zero; past.Clear(); }
+    public static bool Log; float logT, breath; Vector2 lastDir; bool lastSprint; bool tired; public static bool OldPredict; public void Reset() { Ground(); has = tired = false; err = Vector3.zero; past.Clear(); }
     public Vector3 Pos => pos;
-    public void Server(Vector3 s) {
+    public void Server(Vector3 s, float up = 0) {
+        serverH = up;
         if (!has || (s - pos).sqrMagnitude > 9) { if (has) { snaps++; if (Log) Debug.Log($"GAP JUMP t={Time.time:0.00} from {pos} to {s}"); } pos = s; has = true; err = Vector3.zero; past.Clear(); return; }
         // the server answers with where we were a moment ago: compare with our own recent path
         Vector3 best = pos; float bd = (s - pos).sqrMagnitude; foreach (var h in past) { float d = (s - h.p).sqrMagnitude; if (d < bd) { bd = d; best = h.p; } }
@@ -111,12 +133,12 @@ public class Predict {
     public float Ray(Vector3 from, Vector3 dir, float best) {   // distance to the first wall ahead, in metres
         float ox = from.x / World.U, oy = -from.z / World.U, dx = dir.x, dy = -dir.z; best /= World.U;
         if (level != null) { float W = level["w"].F, H = level["h"].F; if (dx < -1e-4f) best = Mathf.Min(best, Mathf.Max(0, -ox / dx)); else if (dx > 1e-4f) best = Mathf.Min(best, Mathf.Max(0, (W - ox) / dx)); if (dy < -1e-4f) best = Mathf.Min(best, Mathf.Max(0, -oy / dy)); else if (dy > 1e-4f) best = Mathf.Min(best, Mathf.Max(0, (H - oy) / dy)); }   // the outer walls
-        foreach (var r in solids) { float x1 = (r.xMin - ox) / (Mathf.Abs(dx) < 1e-5f ? 1e-5f : dx), x2 = (r.xMax - ox) / (Mathf.Abs(dx) < 1e-5f ? 1e-5f : dx), y1 = (r.yMin - oy) / (Mathf.Abs(dy) < 1e-5f ? 1e-5f : dy), y2 = (r.yMax - oy) / (Mathf.Abs(dy) < 1e-5f ? 1e-5f : dy); float a = Mathf.Max(Mathf.Min(x1, x2), Mathf.Min(y1, y2)), b = Mathf.Min(Mathf.Max(x1, x2), Mathf.Max(y1, y2)); if (b >= a && b > 0 && a < best) best = Mathf.Max(a, 0); }
+        float over = Over(from.y); for (int i = 0; i < solids.Count; i++) { if (over > 0 && i < lows.Count && lows[i].top > 0 && lows[i].top <= over) continue; var r = solids[i]; float x1 = (r.xMin - ox) / (Mathf.Abs(dx) < 1e-5f ? 1e-5f : dx), x2 = (r.xMax - ox) / (Mathf.Abs(dx) < 1e-5f ? 1e-5f : dx), y1 = (r.yMin - oy) / (Mathf.Abs(dy) < 1e-5f ? 1e-5f : dy), y2 = (r.yMax - oy) / (Mathf.Abs(dy) < 1e-5f ? 1e-5f : dy); float a = Mathf.Max(Mathf.Min(x1, x2), Mathf.Min(y1, y2)), b = Mathf.Min(Mathf.Max(x1, x2), Mathf.Max(y1, y2)); if (b >= a && b > 0 && a < best) best = Mathf.Max(a, 0); }
         return best * World.U;
     }
     public bool vaultOpen; int shut = -1, vaultN;
     public void Move(J lv, J me, Vector2 dir, bool sprint, bool gateOpen, float dt) {
-        if (!has) return; if (level != lv) { level = lv; solids.Clear(); vaultN = 0; foreach (var o in lv["obstacles"].a) solids.Add(R(o)); foreach (var o in lv["wall"].a) solids.Add(R(o)); door = R(lv["door"]); shut = -1; }
+        if (!has) return; if (level != lv) { level = lv; solids.Clear(); lows.Clear(); vaultN = 0; foreach (var o in lv["obstacles"].a) { solids.Add(R(o)); lows.Add(LowOf(o)); } foreach (var o in lv["wall"].a) solids.Add(R(o)); door = R(lv["door"]); shut = -1; }
         var va = lv["vault"]; int nowShut = va.o == null || vaultOpen ? 0 : 1; if (nowShut != shut) { shut = nowShut; if (vaultN > 0) solids.RemoveRange(solids.Count - vaultN, vaultN); vaultN = 0; if (va.o != null) { if (shut == 1) { solids.Add(R(va)); vaultN = 1; } else { solids.AddRange(World.VaultWalls(va)); vaultN = 3; } } }
         if (me["by"].I > 0) { var follow = err * (1 - Mathf.Exp(-14 * dt)); err -= follow; Shift(follow); }   // carried: go where you are taken
         else if (err != Vector3.zero) { 
@@ -125,7 +147,8 @@ public class Predict {
         }
         lastDir = dir; lastSprint = sprint; float was = breath; breath = me["stm"].F; if (breath < .005f) tired = true; else if (breath > .295f || breath < was - .001f) tired = false;   // out of breath: the server makes you walk until 30% (sent rounded); falling breath means it is letting you run
         float x = pos.x / World.U, y = -pos.z / World.U; bool stuck = me["dn"].B || me["hk"].a != null || off; if (dir.sqrMagnitude > 1) dir.Normalize();
-        if (!stuck) { int swift = 0; foreach (var k in me["pk"].a ?? new List<J>()) if (k[0].S == "swift") swift = k[1].I; float sp = 210 * (1 + .1f * swift) * (me["cy"].I > 0 ? .65f : sprint && (OldPredict ? breath > .02f : !tired) ? 1.5f : 1); x += dir.x * sp * dt; y += dir.y * sp * dt; foreach (var r in solids) if (x > r.xMin - 20 && x < r.xMax + 20 && y > r.yMin - 20 && y < r.yMax + 20) Push(ref x, ref y, r); if (!gateOpen) Push(ref x, ref y, door); x = Mathf.Clamp(x, 14, lv["w"].F - 14); y = Mathf.Clamp(y, 14, lv["h"].F - 14); }
+        if (!stuck) { int swift = 0; foreach (var k in me["pk"].a ?? new List<J>()) if (k[0].S == "swift") swift = k[1].I; var kind = me.Has("cl") ? lv["classes"][me["cl"].I] : null; float sp = 210 * (kind?.o != null ? kind["speed"].F : 1) * (1 + .1f * swift) * (me["cy"].I > 0 ? .65f : sprint && (OldPredict ? breath > .02f : !tired) ? 1.5f : 1) * (air ? AIR : 1); x += dir.x * sp * dt; y += dir.y * sp * dt; for (int i = 0; i < solids.Count; i++) { var r = solids[i]; if (x > r.xMin - 20 && x < r.xMax + 20 && y > r.yMin - 20 && y < r.yMax + 20 && InWay(i)) Push(ref x, ref y, r); } if (!gateOpen) Push(ref x, ref y, door); x = Mathf.Clamp(x, 14, lv["w"].F - 14); y = Mathf.Clamp(y, 14, lv["h"].F - 14); }
+        if (me["dn"].B || me["dd"].B || me["by"].I > 0) Ground(); else Height(x, y, dt, lv["jump"].B && !stuck && me["cy"].I == 0);
         pos = new Vector3(x * World.U, 0, -y * World.U); past.Enqueue((Time.time, pos)); while (past.Count > 0 && past.Peek().t < Time.time - .45f) past.Dequeue();
     }
 }

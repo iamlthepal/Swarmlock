@@ -1,6 +1,7 @@
 using System.Collections.Generic; using UnityEngine;
 // A walking body made from the Blender parts. It moves smoothly between server updates.
 public class Body {
+    float air;   // 0 to 1: jumping or falling
     public Transform root, upper, lower, legL, legR, shinL, shinR, armL, armR, head; public Vector3 pos, target; public float yaw, yawT, moveYaw, speed, phase, fall, seen; public bool down; readonly bool zombie; Quaternion armL0, armR0; Vector3 vel; float seed;
     public GameObject go; public Vector3 Moving => vel;
     public Body(string model, Transform parent, Vector3 at, float yaw, bool zombie, float scale) {
@@ -35,7 +36,7 @@ public class Body {
         Vector3 At(int k) { var r = path[0].p; foreach (var q in path) { if (q.n > k) break; r = q.p; } return r; } float u = clock + .5f - n; pos = At(n - 1) * (.5f * (1 - u) * (1 - u)) + At(n) * (.5f + u * (1 - u)) + At(n + 1) * (.5f * u * u);
     }
     public void Tick(float dt, float follow = 14) {
-        if (OldMotion) pos = Vector3.Lerp(pos, target, 1 - Mathf.Exp(-follow * dt)); if (!hasLast || (pos - last).sqrMagnitude > 16) { last = pos; hasLast = true; } var v = dt > 0 ? (pos - last) / dt : Vector3.zero; last = pos; vel = Vector3.Lerp(vel, v, 1 - Mathf.Exp(-10 * dt)); speed = vel.magnitude; yaw = Mathf.LerpAngle(yaw, yawT, 1 - Mathf.Exp(-(zombie ? 9 : 25) * dt));
+        if (OldMotion) pos = Vector3.Lerp(pos, target, 1 - Mathf.Exp(-follow * dt)); if (!hasLast || (pos - last).sqrMagnitude > 16) { last = pos; hasLast = true; } var v = dt > 0 ? (pos - last) / dt : Vector3.zero; air = Mathf.MoveTowards(air, Mathf.Abs(v.y) > .8f && !down && !carried ? 1 : 0, dt * 7); v.y = 0; last = pos; vel = Vector3.Lerp(vel, v, 1 - Mathf.Exp(-10 * dt)); speed = vel.magnitude; yaw = Mathf.LerpAngle(yaw, yawT, 1 - Mathf.Exp(-(zombie ? 9 : 25) * dt));
         float want = 0; if (speed > .3f) { float d = Mathf.DeltaAngle(yaw, Mathf.Atan2(vel.x, vel.z) * Mathf.Rad2Deg); if (Mathf.Abs(d) > (backing ? 80 : 105)) { d = Mathf.DeltaAngle(180, d); backing = true; } else backing = false; want = Mathf.Clamp(d, -70, 70); }
         hip = Mathf.Lerp(hip, want, 1 - Mathf.Exp(-14 * dt)); moveYaw = yaw + hip; float back = backing ? -1 : 1;   // the legs turn round instead of snapping
         phase += speed * dt * (zombie ? 2.6f : 2.1f) * back / root.localScale.y; float amp = Mathf.Clamp01(speed / 2.5f), sw = Mathf.Sin(phase) * 38 * amp;
@@ -43,6 +44,7 @@ public class Body {
         lower.localRotation = Quaternion.Euler(0, moveYaw - yaw, 0); if (legL) legL.localRotation = Quaternion.Euler(sw, 0, 0); if (legR) legR.localRotation = Quaternion.Euler(-sw, 0, 0);
         float lift2 = Mathf.Cos(phase) * back * amp * (1 - crawl) * (1 - fall) * (1 - lift), knee = zombie ? 34 : 58, rest = zombie ? 7 : 4;   // the knee bends while its foot swings forward
         if (shinL) shinL.localRotation = Quaternion.Euler(rest + knee * Mathf.Max(0, -lift2), 0, 0); if (shinR) shinR.localRotation = Quaternion.Euler(rest + knee * Mathf.Max(0, lift2), 0, 0);
+        if (air > 0 && !zombie) { if (legL) legL.localRotation = Quaternion.Slerp(legL.localRotation, Quaternion.Euler(-42, 0, 0), air); if (legR) legR.localRotation = Quaternion.Slerp(legR.localRotation, Quaternion.Euler(-8, 0, 0), air); if (shinL) shinL.localRotation = Quaternion.Slerp(shinL.localRotation, Quaternion.Euler(62, 0, 0), air); if (shinR) shinR.localRotation = Quaternion.Slerp(shinR.localRotation, Quaternion.Euler(48, 0, 0), air); }   // knees up
         float t = Time.time + seed, bob = Mathf.Abs(Mathf.Cos(phase)) * .05f * amp; upper.localPosition = new Vector3(0, .92f + bob - .03f * amp, 0);
         if (zombie) { upper.localRotation = Quaternion.Euler(6 + Mathf.Sin(t * 1.7f) * 4, Mathf.Sin(phase) * 9 * amp, Mathf.Sin(t * 1.3f) * 5 + Mathf.Sin(phase) * 4 * amp); if (armL) armL.localRotation = Quaternion.Euler(Mathf.Sin(t * 2.3f) * 12, -6, 0); if (armR) armR.localRotation = Quaternion.Euler(Mathf.Sin(t * 2.3f + 2) * 14, 6, 0); if (head) head.localRotation = Quaternion.Euler(Mathf.Sin(t * 1.1f) * 8, Mathf.Sin(t * .8f) * 14, Mathf.Sin(t * 1.9f) * 10); }
         else upper.localRotation = Quaternion.Euler(4 + amp * 5, 0, Mathf.Sin(phase) * 2 * amp);
@@ -56,7 +58,7 @@ public class Survivor {
     // Each squad has its own look. Last One Out has no squads, so there the looks are mixed.
     public string look; public static string Look(J p) { int q = p["sq"].I; return "survivor_" + new[] { "red", "blue", "green" }[(q >= 0 ? q : p["id"].I) % 3]; }
     public Survivor(J p, Transform parent, bool me) {
-        id = p["id"].I; name = p["n"].S; ColorUtility.TryParseHtmlString(p["c"].S, out color); b = new Body(look = Look(p), parent, World.V(p["x"].F, p["y"].F), Yaw(p["a"].F), false, 1); World.Paint(b.go, "Team", World.Tint(look, new Color(Mathf.Pow(color.r, 1.6f), Mathf.Pow(color.g, 1.6f), Mathf.Pow(color.b, 1.6f))));   // same worn surface as the rest, in the player's colour
+        id = p["id"].I; name = p["n"].S; ColorUtility.TryParseHtmlString(p["c"].S, out color); b = new Body(look = Look(p), parent, World.V(p["x"].F, p["y"].F), Yaw(p["a"].F), false, 1); b.root.localScale = !p.Has("cl") ? Vector3.one : p["cl"].I == 1 ? new Vector3(1.16f, 1.04f, 1.16f) : p["cl"].I == 2 ? new Vector3(.9f, .97f, .9f) : Vector3.one; World.Paint(b.go, "Team", World.Tint(look, new Color(Mathf.Pow(color.r, 1.6f), Mathf.Pow(color.g, 1.6f), Mathf.Pow(color.b, 1.6f))));   // same worn surface as the rest, in the player's colour
         Light L(string n, Transform t, Vector3 at, LightType ty) { var g = new GameObject(n); g.transform.SetParent(t, false); g.transform.localPosition = at; var l = g.AddComponent<Light>(); l.type = ty; return l; }
         lamp = L("lamp", b.root, new Vector3(.0f, 1.55f, .3f), LightType.Spot); lamp.transform.localRotation = Quaternion.Euler(7, 0, 0); lamp.color = new Color(1, .95f, .84f); lamp.shadows = LightShadows.Soft; lamp.shadowNearPlane = .2f; lamp.shadowStrength = .95f;
         spill = L("spill", lamp.transform, Vector3.zero, LightType.Spot); spill.color = lamp.color; spill.innerSpotAngle = 20; spill.shadows = me ? LightShadows.Soft : LightShadows.None; spill.shadowNearPlane = .2f; spill.enabled = false;
@@ -69,7 +71,7 @@ public class Survivor {
     public static float Yaw(float a) => 90 + a * Mathf.Rad2Deg;
     public static string GunModel(string w) => w == "dualp" ? "pistol" : w == "dualsmg" ? "smg" : w;
     public void Set(J p, bool me, float aim, int n = -1) {
-        s = p; b.Set(World.V(p["x"].F, p["y"].F), Yaw(me ? aim : p["a"].F), n); b.down = p["dn"].B || p["dd"].B; b.carried = p["by"].I > 0; b.go.SetActive(!p["dd"].B && !(p["es"].I > 0));
+        s = p; b.Set(World.V(p["x"].F, p["y"].F, p["h"].F), Yaw(me ? aim : p["a"].F), n); b.down = p["dn"].B || p["dd"].B; b.carried = p["by"].I > 0; b.go.SetActive(!p["dd"].B && !(p["es"].I > 0));
         var w = p["w"].S; if (w != gunName) { gunName = w; if (gun) Object.Destroy(gun.gameObject); gun = new GameObject("gun").transform; gun.SetParent(b.upper, false); gun.localPosition = new Vector3(.1f, .33f, .38f); view = new GunView(GunModel(w), gun, Vector3.zero); view2 = w.StartsWith("dual") ? new GunView(GunModel(w), gun, new Vector3(-.16f, 0, .1f)) : null; }
         if (p["mg"][2].F < 0) { view.Cancel(); view2?.Cancel(); } bool on = p["lo"].B && !b.down; var fl = p["fl"]; float bt = p["bt"].F; lamp.enabled = on; rear.enabled = on && fl[2].I > 0; lamp.range = 26 + 6 * fl[0].I; lamp.spotAngle = 62 + 12 * fl[1].I + (bt > 0 && (bt > 3 || Mathf.Repeat(Time.time * 7, 1) > .4f) ? 35 : 0); lamp.innerSpotAngle = lamp.spotAngle * .45f; lamp.intensity = 330 * dim * (p["bat"].F < 12 && Random.value < .15f ? .3f : 1); Spill(); domeGo.SetActive(p["ov"].F > 0);
     }
