@@ -2,7 +2,7 @@
 
 Co-op zombie survival in the dark. **Three squads. Three keys. Nobody leaves until everybody leaves.**
 
-Play it in a browser (top-down) or in the Windows 3D version (first person or overhead). Both connect to the same server, so browser and 3D players can share a lobby.
+Play it in a browser (top-down) or in the 3D version for Windows and Mac (first person or overhead). Both connect to the same server, so browser and 3D players can share a lobby.
 
 There are two modes, and the host picks one in the lobby:
 
@@ -28,7 +28,14 @@ It's made for Apple and Intel Macs with macOS 12 or later. It has been tested on
 
 Mac players can't hear browser players in voice chat yet.
 
-## What's new in v0.4.1
+## What's new in v0.5.0
+- **Jump (3D version):** climb onto cars, boxes and low furniture with **Space**, or **A/✕** on a controller when there's nothing nearby to use. You can shoot over things from up there, but zombies can still grab you.
+- **Three classes:** pick Medic, Heavy or Scout in the lobby. See [Systems](#systems).
+- **New zombie sounds:** they moan, growl when they spot you, snarl up close and roar if they're a boss.
+
+Players on v0.4.1 can still join, but they can't jump or pick a class. v0.5.0 hasn't been tested on Windows yet.
+
+## What was new in v0.4.1
 - **The online server moved,** and this version connects to the new one. Everyone who plays online needs it. To join a friend, leave **Server...** empty and type their code.
 - **Clearer connection errors,** and the main menu shows your version.
 
@@ -72,6 +79,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **1–5**: pick a weapon (1 is the pistol). **Mouse wheel** or **Q**: next weapon. **R**: reload
 - **G**: throw a shield dome, grenade or Molotov. **T**: switch between them
 - **Shift**: sprint
+- **Space**: jump in the 3D version. In the browser it shoots, and there's no jumping
 - **F**: flashlight on/off
 - **C** or middle-click: ping
 - **X**: use a skill point. **B**: shoulder cannon skill tree. In the 3D version, **7** upgrades the pea shooter, **8** the railgun and **9** support (**F1–F3** also work)
@@ -97,7 +105,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 
 **Controller in the 3D version (Xbox or PlayStation):**
 
-This is new in v0.4.0. It has been tested with an Xbox controller on Windows. PlayStation controllers haven't been tried yet.
+It has been tested with an Xbox controller on Windows. PlayStation controllers and the jump button haven't been tried yet.
 
 | Xbox | PlayStation | Does |
 |---|---|---|
@@ -107,7 +115,7 @@ This is new in v0.4.0. It has been tested with an Xbox controller on Windows. Pl
 | LT | L2 | Throw |
 | RB | R1 | Fire the railgun, once you've unlocked it |
 | LB | L1 | Flashlight on/off |
-| A | ✕ | Revive, open crates, use the keypad |
+| A | ✕ | Revive, open crates, use the keypad. Jump when there's nothing nearby to use |
 | B | ○ | Open the shoulder cannon menu: D-pad up/down to choose, A/✕ to buy |
 | X | □ | Reload, or use a skill point |
 | Y | △ | Next weapon |
@@ -128,6 +136,10 @@ This is new in v0.4.0. It has been tested with an Xbox controller on Windows. Pl
 ## Systems
 - **Lobby:** the host shares a 5-letter code and starts the match. Co-op holds 9 players and Last One Out holds 10. Nobody can join once the match has started.
 - **Squads (co-op):** pick red, blue or green in the lobby, 3 players each. Anyone who doesn't pick goes to the emptiest squad. There's one key per squad playing, so 3 friends in one squad look for 1 key.
+- **Classes:** everyone has one, in both modes. Squads can double up, and anyone who doesn't pick gets the class their squad has least of.
+  - **Medic:** revives twice as fast. They and teammates within 5 m slowly heal once they've gone 4 seconds without being hurt. In Last One Out, medics heal only themselves.
+  - **Heavy:** takes 25% less damage and starts with 50 armor, but walks 8% slower.
+  - **Scout:** moves 12% faster, sprints 50% longer and more quietly, and opens crates 50% faster.
 - **Perk picks (co-op):** after each escape, every survivor picks 1 of 3 random perks (click, 1/2/3, or D-pad + A/✕ on a controller). You have 20 seconds, then you get a random one. The next level starts as soon as everyone has picked, and bots pick instantly. Perks stack and last the whole run:
   - Fleet Foot (+10% speed), Hair Trigger (+10% fire rate), Hollow Points (+12% damage), Thick Skin (−10% damage taken) and Bloodthirst (+2 health per kill) stack up to ×3.
   - Suppressor (shots 30% quieter), Long Life (battery lasts 35% longer), Field Medic (revive 40% faster), Grit (bleed out 50% slower), Scavenger (crates open 50% faster, bigger pickup reach) and Second Wind (get up by yourself 4 s after going down, once per level per stack) stack up to ×2.
@@ -185,7 +197,8 @@ This is new in v0.4.0. It has been tested with an Xbox controller on Windows. Pl
 - `server/game.js`: the server-side game simulation, which is the source of truth for every player (waves, keys, loot, zombies)
 - `server/city.js`: builds the Dead City
 - `server/bots.js`: AI survivors
-- `public/voice.js`, `mic-worklet.js`: voice chat. `sounds.js`: gun sounds. `settings.js`: the menu
+- `server/jump.js`: jumping and climbing. `server/classes.js`: the three classes
+- `public/voice.js`, `mic-worklet.js`: voice chat. `sounds.js`: gun sounds. `zombies.js`: zombie voices, made by the 3D game's own code. `settings.js`: the menu
 - `download` branch: the Windows installer for the 3D version
 - `unity-source` branch: the Unity project for the 3D version (Unity 6000.7.1f1, needs Git LFS)
 - `public/`: the browser client (canvas rendering, HUD, sound)

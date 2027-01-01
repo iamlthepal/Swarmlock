@@ -3,6 +3,7 @@ import { Music } from './music.js';
 import { createWorld3D, obstacleHeight, paintShadows } from './world3d.js';
 import { Voice } from './voice.js';
 import { GunSounds } from './sounds.js';
+import { Zombies } from './zombies.js';
 import { S, SettingsMenu, ACTIONS, actionFor, keyName, padName, resScale } from './settings.js';
 const music = new Music();
 const $ = (id) => document.getElementById(id);
@@ -297,6 +298,11 @@ function renderLobby(m) {
         sq.className = 'tagx'; sq.style.color = m.squads[p.sq].color; sq.textContent = m.squads[p.sq].name;
         li.append(sq);
       }
+      if (m.classes[p.cl]) {
+        const c = document.createElement('span');
+        c.className = 'tagx'; c.style.color = m.classes[p.cl].color; c.textContent = m.classes[p.cl].name;
+        li.append(c);
+      }
       li.dataset.id = p.id;
       if (p.id !== myId) { li.title = 'Click to mute or unmute this player for you'; li.onclick = () => voice.toggleMute(p.id); }
       if (p.id === m.hostId) {
@@ -317,6 +323,7 @@ function renderLobby(m) {
   lobbySquad = m.squads.length ? (m.players.find((p) => p.id === myId) || {}).sq ?? -1 : -1;
   squadGone();
   renderSquads(m);
+  renderClasses(m);
   updateMic();
   const amHost = m.hostId === myId;
   $('mapBtn').disabled = !amHost;
@@ -343,6 +350,20 @@ function renderLobby(m) {
   const total = m.players.length + nBots;
   $('startBtn').textContent = total === 1 ? 'Start solo'
     : `Start game (${total} players${total > m.players.length ? ', ' + (total - m.players.length) + ' bots' : ''})`;
+}
+
+// Everyone has a class, in every mode.
+function renderClasses(m) {
+  const mine = (m.players.find((p) => p.id === myId) || {}).cl ?? -1;
+  $('classNote').textContent = m.classes[mine] ? m.classes[mine].desc : "Click a class to pick it. If you don't pick, you get one your squad needs.";
+  $('classRow').replaceChildren(...m.classes.map((c, i) => {
+    const b = document.createElement('button'), t = document.createElement('b'), d = document.createElement('span');
+    b.className = 'mode' + (mine === i ? ' on' : ''); b.style.borderColor = c.color; b.title = c.desc;
+    t.textContent = c.name; t.style.color = c.color; d.textContent = c.short;
+    b.append(t, d);
+    b.onclick = () => send({ t: 'class', c: mine === i ? -1 : i });
+    return b;
+  }));
 }
 
 // Co-op: pick red, blue or green. Whoever doesn't pick goes to the emptiest squad.
@@ -775,6 +796,7 @@ setInterval(() => {
 }, 1000 / 30);
 
 // ---------------- audio ----------------
+const horde = new Zombies();
 let actx = null, noiseBuf = null, sfx = null;   // sfx: volume for everything except music and voices
 function initAudio() {
   if (actx) return;
@@ -787,9 +809,12 @@ function initAudio() {
     music.attach(actx);
     voice.attach(actx);
     guns.attach(actx, sfx);
+    horde.attach(actx, sfx);
     applySettings();
   } catch (e) { console.warn("Sound is off:", e); actx = null; }
 }
+// where a sound is, seen from you
+function fromMe(x, y) { const p = pview.get(myId) || { x: cam.x + innerWidth / 2, y: cam.y + innerHeight / 2 }; return [x - p.x, y - p.y]; }
 function volAt(x, y) {
   const p = pview.get(myId) || { x: cam.x + innerWidth / 2, y: cam.y + innerHeight / 2 };
   return Math.max(0, 1 - Math.hypot(x - p.x, y - p.y) / 1100) * (sameFloor(y, p.y) ? 1 : 0.15);
@@ -817,7 +842,6 @@ function beep(freq, dur, vol, type = 'square', slide = 0) {
   o.connect(g).connect(sfx);
   o.start(t); o.stop(t + dur);
 }
-let lastGroan = 0, shotN = 0;
 
 // ---------------- effects ----------------
 const arcs = [];   // tesla lightning: { pts: [x, y, ...], life }
@@ -859,11 +883,12 @@ function handleFx(list) {
         for (let i = 0; i < 5; i++) spawnParticle(f.x, f.y, f.a + (Math.random() - 0.5) * 1.2, 60 + Math.random() * 140, '#7a1010', 0.4);
         splat(f.x, f.y, 4 + Math.random() * 5, 0.35);
         noise(0.05, 600, 0.12 * volAt(f.x, f.y));
+        if (f.z && snap) { const z = snap.z.find((q) => q[0] === f.z); if (z) horde.hit(f.z, z[1], ...fromMe(f.x, f.y), performance.now() / 1000); }
         break;
       case 'die':
         for (let i = 0; i < 12; i++) spawnParticle(f.x, f.y, Math.random() * 6.28, 40 + Math.random() * 160, '#5a0d0d', 0.6);
         splat(f.x, f.y, f.t === 2 ? 26 : 16, 0.55);
-        noise(0.2, 300, 0.2 * volAt(f.x, f.y));
+        horde.die(f.t, f.p === 1, ...fromMe(f.x, f.y));
         break;
       case 'spark':
         for (let i = 0; i < 3; i++) spawnParticle(f.x, f.y, Math.random() * 6.28, 80 + Math.random() * 80, '#ffd54f', 0.15);
@@ -871,6 +896,7 @@ function handleFx(list) {
       case 'hurt':
         if (f.id === myId) { hurtFlash = 0.35; shake = 8; rumble(0.6, 0.4, 160); }
         noise(0.12, 500, 0.25 * volAt(f.x, f.y));
+        if (f.z) horde.bite(f.z, ...fromMe(f.x, f.y));
         break;
       case 'down':
         beep(220, 0.6, 0.15, 'sawtooth', -150);
@@ -983,7 +1009,7 @@ function handleFx(list) {
         break;
       case 'enrage':
         shake = 10;
-        beep(60, 1.2, 0.3, 'sawtooth', 40);
+        horde.say('bossroar', 0, ...fromMe(f.x, f.y), 0.9, 4);
         break;
       case 'gulp':
         beep(180, 0.35, 0.2, 'sawtooth', -120);
@@ -2923,6 +2949,13 @@ function drawDownedSurvivor(p, v, t, dead) {
   ctx.restore();
 }
 
+// Someone jumping, or standing on a car or a box (only the 3D game can do that): higher up, and in front of what they stand on.
+function onTop(item, p, v) {
+  const draw = item.draw, up = w3.lift(v.x, v.y, p.h * 36);
+  item.draw = () => { ctx.save(); ctx.translate(up[0], up[1]); draw(); ctx.restore(); };
+  for (const o of map.obstacles) if (o.top && v.x > o.x - 14 && v.x < o.x + o.w + 14 && v.y > o.y - 14 && v.y < o.y + o.h + 14) item.d = Math.min(item.d, w3.near(o) - 1);
+}
+
 function drawPlayer(p, v, t) {
   if (p.dd) {
     drawDownedSurvivor(p, v, t, true);
@@ -3332,7 +3365,7 @@ function drawScene(t, vw, vh) {
   for (const pk of snap.pk) thing(pk[2], pk[3], () => drawPickup(pk));
   for (const key of snap.keys) thing(key.x, key.y, () => drawKey(key, t));
   for (const z of snap.z) { const v = zview.get(z[0]); if (v && (z[1] === 3 || inLight(v.x, v.y, 75))) thing(v.x, v.y, () => drawZombie(z, v, t)); }
-  for (const p of snap.p) { if (p.es) continue; const v = pview.get(p.id); const n = items.length; if (v) thing(v.x, v.y, () => drawPlayer(p, v, t), 1); if (p.by && items.length > n) items[n].d = -1e9; }
+  for (const p of snap.p) { if (p.es) continue; const v = pview.get(p.id); const n = items.length; if (v) thing(v.x, v.y, () => drawPlayer(p, v, t), 1); if (p.by && items.length > n) items[n].d = -1e9; if (p.h > 0.05 && items.length > n) onTop(items[n], p, v); }
 
   items.sort((a, b) => b.d - a.d);
   for (const it of items) {
@@ -4021,15 +4054,8 @@ function drawHud(t, dt, vw, vh) {
   }
   ctx.globalAlpha = 1;
 
-  // ambient groans
-  if (actx && performance.now() - lastGroan > 2500 && snap.z.length) {
-    const v = pview.get(myId);
-    const near = v && snap.z.some((z) => Math.hypot(z[2] - v.x, z[3] - v.y) < 400);
-    if (near && Math.random() < 0.02) {
-      lastGroan = performance.now();
-      beep(70 + Math.random() * 40, 0.7, 0.06, 'sawtooth', -20);
-    }
-  }
+  const ear = actx && snap && pview.get(myId);
+  if (ear) horde.tick(snap.z, ear, performance.now() / 1000, (y) => sameFloor(y, ear.y));
 }
 
 applySettings();

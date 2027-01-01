@@ -75,14 +75,15 @@ export function stepDir(room, field, p, goal) {
 }
 
 // Is there a clear straight line between two points (no walls or obstacles)?
-export function lineClear(room, x1, y1, x2, y2) {
+// over: someone this high up sees past anything lower.
+export function lineClear(room, x1, y1, x2, y2, over = 0) {
   const { CELL, GW, GH, blocked } = grid(room);
   const d = Math.hypot(x2 - x1, y2 - y1), n = Math.ceil(d / 14);
   for (let i = 1; i < n; i++) {
     const x = x1 + ((x2 - x1) * i) / n, y = y1 + ((y2 - y1) * i) / n;
     const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
     if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) return false;
-    if (blocked[gy * GW + gx]) return false;
+    if (blocked[gy * GW + gx] && !(room.tops[gy * GW + gx] <= over)) return false;
   }
   return true;
 }
