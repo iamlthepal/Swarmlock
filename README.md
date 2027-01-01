@@ -66,7 +66,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Shift**: sprint
 - **F**: flashlight on/off
 - **C** or middle-click: ping
-- **X**: use a skill point. **B**: shoulder cannon skill tree (**F1–F3** in the 3D version)
+- **X**: use a skill point. **B**: shoulder cannon skill tree. In the 3D version, **7** upgrades the pea shooter, **8** the railgun and **9** support (**F1–F3** also work, and are the only keys for this in v0.3.0)
 - **Voice:** in the browser, **V** talks to everyone. In the 3D version it's **B**, and **V** switches between first person and overhead. **H** talks to your squad only in both
 - **Right click**: fire the railgun, once you've unlocked it
 - **Esc**: menu (graphics, brightness, sound, voice, key binding)
@@ -74,7 +74,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **Z**: pick up or put down a downed teammate
 - **M**: music on/off in the browser. In the 3D version, **M** opens the big map and **N** zooms the corner map
 
-**Controller (PS5, Xbox, or any standard gamepad):**
+**Controller in the browser version (PS5, Xbox, or any standard gamepad):**
 - **Left stick**: move. A partial tilt walks slower.
 - **Right stick**: aim. With the right stick idle, you aim where you walk.
 - **RT/R2**: shoot. **RB/R1**: railgun. **LT/L2**: throw. **D-pad ◀**: switch throwable
@@ -86,6 +86,36 @@ If the game has a public https address (for example through Tailscale Funnel), s
 - **View/Create**: music on/off
 - **Gate keypad:** D-pad to pick a digit, A/✕ to press it, B/○ to delete or close, Menu/Options to submit
 - **Rumble:** when you're hit, explosions, the gate opening
+
+**Controller in the 3D version (Xbox or PlayStation):**
+
+This is new and isn't in the v0.3.0 download. It comes with the next release. So far it has only been tested on a Mac with simulated input, not with a real controller or on Windows.
+
+| Xbox | PlayStation | Does |
+|---|---|---|
+| Left stick | Left stick | Move. A partial tilt walks slower |
+| Right stick | Right stick | Aim |
+| RT | R2 | Shoot |
+| LT | L2 | Throw |
+| RB | R1 | Fire the railgun, once you've unlocked it |
+| LB | L1 | Flashlight on/off |
+| A | ✕ | Revive, open crates, use the keypad |
+| B | ○ | Open the shoulder cannon menu: D-pad up/down to choose, A/✕ to buy |
+| X | □ | Reload, or use a skill point |
+| Y | △ | Next weapon |
+| D-pad ▲ | D-pad ▲ | Ping |
+| D-pad ▼ | D-pad ▼ | Pick up or put down a downed teammate |
+| D-pad ◀ | D-pad ◀ | Switch throwable |
+| D-pad ▶ | D-pad ▶ | Switch between first person and overhead |
+| L3 | L3 | Sprint |
+| R3 | R3 | Microphone on/off |
+| View | Create | Big map |
+| Menu | Options | Menu, or start the game from the lobby |
+
+- **Menus, loot and the gate keypad:** the D-pad moves, A/✕ selects and B/○ goes back.
+- **Joining a friend:** press Y/△ on the main menu and pick the code letter by letter.
+- **Aiming speed:** change **Stick speed** in the menu.
+- Controllers don't rumble on a Mac.
 
 ## Systems
 - **Lobby:** the host shares a 5-letter code and starts the match. Co-op holds 9 players and Last One Out holds 10. Nobody can join once the match has started.
