@@ -32,8 +32,6 @@ Mac players can't hear browser players in voice chat yet.
 - **Controller support in the 3D version,** for Xbox and PlayStation controllers. See [Controls](#controls).
 - **New shoulder cannon keys:** 7, 8 and 9, because Macs keep F1–F3 for themselves.
 
-The Windows version of v0.4.0 hasn't been tried on a Windows PC yet. If it gives you trouble, use [v0.3.0](https://github.com/iamlthepal/Swarmlock/releases/tag/v0.3.0).
-
 ## What was new in v0.3.0
 - **Play on my PC:** the 3D version now comes with its own server, so you can play alone or with bots when nobody is hosting.
 - **Voice chat in the 3D version,** with squad and public channels. 3D and browser players can hear each other.
@@ -95,7 +93,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 
 **Controller in the 3D version (Xbox or PlayStation):**
 
-This is new in v0.4.0. So far it has only been tested on a Mac with simulated input, not with a real controller or on a Windows PC.
+This is new in v0.4.0. So far it has only been tested with simulated input, not with a real controller.
 
 | Xbox | PlayStation | Does |
 |---|---|---|
