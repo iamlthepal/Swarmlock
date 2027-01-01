@@ -1,7 +1,7 @@
 using System; using System.Globalization; using System.IO; using System.Runtime.InteropServices; using UnityEngine;
 // Xbox and PlayStation controllers, with the same buttons as the browser version:
 // 0 A/✕, 1 B/○, 2 X/□, 3 Y/△, 4 LB/L1, 5 RB/R1, 6 LT/L2, 7 RT/R2, 8 View/Create, 9 Menu/Options, 10 L3, 11 R3, 12-15 D-pad up, down, left, right.
-// Sticks point right and down, like the screen. A Mac reads them through Apple's GameController, Windows through XInput, with PlayStation controllers read by Unity.
+// Sticks point right and down, like the screen. A Mac reads them through Apple's GameController, Windows through XInput, with PlayStation controllers read as plain joysticks.
 public class Pad {
     public const int A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, LT = 6, RT = 7, VIEW = 8, MENU = 9, L3 = 10, R3 = 11, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
     static readonly string[] XB = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "D-pad up", "D-pad down", "D-pad left", "D-pad right" }, PS = { "✕", "○", "□", "△", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "D-pad up", "D-pad down", "D-pad left", "D-pad right" };
@@ -39,13 +39,18 @@ public class Pad {
 #else
     [StructLayout(LayoutKind.Sequential)] struct State { public uint packet; public ushort buttons; public byte lt, rt; public short lx, ly, rx, ry; } [StructLayout(LayoutKind.Sequential)] struct Motors { public ushort strong, weak; }
     [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint i, out State s); [DllImport("xinput1_4.dll")] static extern uint XInputSetState(uint i, ref Motors m);
-    static readonly int[] BITS = { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80, 1, 2, 4, 8 }, SONY = { 1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11 }; int slot = -1; float lookT; bool sony;
+    static readonly int[] BITS = { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80, 1, 2, 4, 8 }, SONY = { 1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11 }; int slot = -1, sony = -1; float lookT;
+    [StructLayout(LayoutKind.Sequential)] struct Joy { public uint size, flags, x, y, z, r, u, v, buttons, count, pov, a, b; }   // x, y: left stick. z, r: right stick
+    [DllImport("winmm.dll")] static extern uint joyGetPosEx(uint id, ref Joy j); [DllImport("winmm.dll")] static extern uint joyGetDevCapsW(UIntPtr id, byte[] caps, uint size);
+    static bool ReadJoy(int id, out Joy j) { j = new Joy { size = 52, flags = 255 }; return joyGetPosEx((uint)id, ref j) == 0; }
+    static int FindSony() { if (!Array.Exists(Input.GetJoystickNames(), n => !string.IsNullOrEmpty(n))) return -1; var caps = new byte[728]; for (int i = 0; i < 16; i++) if (joyGetDevCapsW((UIntPtr)(uint)i, caps, 728) == 0 && BitConverter.ToUInt16(caps, 0) == 0x054c && ReadJoy(i, out _)) return i; return -1; }   // 054c is Sony
     void Read() {
         State s = default; if (slot >= 0 && XInputGetState((uint)slot, out s) != 0) slot = -1;
-        if (slot < 0 && Time.unscaledTime > lookT) { lookT = Time.unscaledTime + 2; for (uint i = 0; i < 4; i++) if (XInputGetState(i, out s) == 0) { slot = (int)i; Debug.Log("CONTROLLER Xbox"); break; } bool had = sony; sony = slot < 0 && Array.Exists(Input.GetJoystickNames(), n => n.Contains("DualSense") || n.Contains("DualShock") || n.Contains("Wireless Controller")); if (sony && !had) Debug.Log("CONTROLLER PlayStation"); }   // asking an empty slot is slow, so not every frame
+        if (slot < 0 && Time.unscaledTime > lookT) { lookT = Time.unscaledTime + 2; for (uint i = 0; i < 4; i++) if (XInputGetState(i, out s) == 0) { slot = (int)i; Debug.Log("CONTROLLER Xbox"); break; } int had = sony; if (slot >= 0) sony = -1; else if (sony < 0) sony = FindSony(); if (sony >= 0 && had < 0) Debug.Log("CONTROLLER PlayStation"); }   // asking an empty slot is slow, so not every frame
         if (slot >= 0) { ps = false; for (int i = 0; i < 16; i++) now[i] = (s.buttons & BITS[i]) != 0; now[LT] = s.lt > 89; now[RT] = s.rt > 89; ax[0] = s.lx / 32767f; ax[1] = -s.ly / 32767f; ax[2] = s.rx / 32767f; ax[3] = -s.ry / 32767f; }
-        else if (sony) { ps = true; for (int i = 0; i < 12; i++) now[i] = Input.GetKey(KeyCode.JoystickButton0 + SONY[i]); ax[0] = Input.GetAxisRaw("Pad 1"); ax[1] = Input.GetAxisRaw("Pad 2"); ax[2] = Input.GetAxisRaw("Pad 3"); ax[3] = Input.GetAxisRaw("Pad 6"); float h = Input.GetAxisRaw("Pad 7"), v = Input.GetAxisRaw("Pad 8"); now[UP] = v > .5f; now[DOWN] = v < -.5f; now[LEFT] = h < -.5f; now[RIGHT] = h > .5f; }
+        else if (sony >= 0) { if (!ReadJoy(sony, out var j)) { sony = -1; return; } ps = true; for (int i = 0; i < 12; i++) now[i] = (j.buttons >> SONY[i] & 1) != 0; ax[0] = Stick(j.x); ax[1] = Stick(j.y); ax[2] = Stick(j.z); ax[3] = Stick(j.r); if (j.pov < 36000) { now[UP] = j.pov >= 31500 || j.pov <= 4500; now[RIGHT] = j.pov >= 4500 && j.pov <= 13500; now[DOWN] = j.pov >= 13500 && j.pov <= 22500; now[LEFT] = j.pov >= 22500 && j.pov <= 31500; } }
     }
+    static float Stick(uint v) => Mathf.Clamp(v / 32767.5f - 1, -1, 1);
     void Shake(float strong, float weak) { if (slot < 0) return; var m = new Motors { strong = (ushort)(strong * 65535), weak = (ushort)(weak * 65535) }; try { XInputSetState((uint)slot, ref m); } catch (Exception) { } }
 #endif
 }
