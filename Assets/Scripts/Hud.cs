@@ -78,7 +78,7 @@ public class Hud {
         if (mine) { if (Button(x, y, 520, 66, "PLAY ON MY " + OwnServer.PC.ToUpperInvariant(), false, free)) g.HostOwn(); Text(W / 2, y + 70, "Only you, with bots if you like. Works without the online server", small, Dim, TextAnchor.UpperCenter); y += 112; }
         y += 34; g.joinCode = Field(x, y, 250, "Join a friend: lobby code", g.joinCode, 5).ToUpperInvariant(); if (Button(x + 270, y, 250, 58, "JOIN", false, free && g.joinCode.Length == 5)) g.Join(); y += 84;
         if (showServer) { y += 24; g.server = Field(x, y, 520, "Server address (leave empty for the online server)", g.server, 120); PlayerPrefs.SetString("server", g.server); y += 72; } else if (Button(x, y, 250, 46, "Server...")) showServer = true; if (Button(x + 270, y, 250, 46, "Quit")) Application.Quit(); y += 62;
-        Text(W / 2, y, g.err != "" ? "<color=#ff8a75>" + g.err + "</color>" : g.status, txt, Ink, TextAnchor.UpperCenter); Text(W / 2, 1030, "Works together with the browser version: same lobbies, same codes.", small, Dim, TextAnchor.UpperCenter);
+        Text(W / 2, y, g.err != "" ? "<color=#ff8a75>" + g.err + "</color>" : g.status, txt, Ink, TextAnchor.UpperCenter); Text(W / 2, 1030, "Version " + Game.VERSION + ". Works together with the browser version: same lobbies, same codes.", small, Dim, TextAnchor.UpperCenter);
         if (P.on && !picking) { Text(W / 2, 996, P.Name(Pad.A) + " select     " + P.Name(Pad.Y) + " enter a lobby code", small, Ink, TextAnchor.UpperCenter); if (Paint && free && P.Take(Pad.Y)) OpenCode(); } if (picking) CodePicker();
     }
     void Lobby() {

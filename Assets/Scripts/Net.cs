@@ -3,14 +3,14 @@ using System; using System.Collections.Concurrent; using System.IO; using System
 public class Net {
     ClientWebSocket ws; CancellationTokenSource stop; readonly BlockingCollection<(byte[] d, bool voice)> outbox = new BlockingCollection<(byte[], bool)>(); public Action<byte[]> heard;
     public readonly ConcurrentQueue<J> inbox = new ConcurrentQueue<J>();
-    public volatile bool open, failed; public volatile string error = "";
+    public volatile bool open, failed; public volatile string error = "", why = "";   // why: the reason in small print, to help find out what is wrong
     public Net(string url) {
         stop = new CancellationTokenSource(); ws = new ClientWebSocket(); ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
         Task.Run(() => Run(new Uri(url)));
     }
     async Task Run(Uri u) {
         try {
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token)) { limit.CancelAfter(10000); await ws.ConnectAsync(u, limit.Token); }
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token)) { limit.CancelAfter(25000); await ws.ConnectAsync(u, limit.Token); }
             open = true;
             new Thread(SendLoop) { IsBackground = true }.Start();
             var buf = new byte[65536]; var ms = new MemoryStream();
@@ -22,7 +22,7 @@ public class Net {
                 try { inbox.Enqueue(J.Parse(Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length))); } catch (Exception) { }
             }
             error = "The connection to the game server was lost.";
-        } catch (Exception) { error = open ? "The connection to the game server was lost." : "Could not reach the game server. Is it running?"; }
+        } catch (Exception e) { if (!open && !stop.IsCancellationRequested) { UnityEngine.Debug.LogWarning("Could not connect to " + u + ": " + e); var i = e; while (i.InnerException != null) i = i.InnerException; var t = i is OperationCanceledException ? "no answer in time" : i.Message.Split('\n')[0].Trim(); why = "\n<size=15>" + u.Host + ": " + (t.Length > 110 ? t.Substring(0, 110) : t).Replace("<", "") + "</size>"; } error = open ? "The connection to the game server was lost." : "Could not reach the game server. Is it running?"; }
         open = false; failed = true;
     }
     void SendLoop() {

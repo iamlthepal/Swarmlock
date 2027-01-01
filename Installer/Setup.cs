@@ -16,8 +16,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Swarmlock 3D Setup")]
 [assembly: AssemblyProduct("Swarmlock 3D")]
 [assembly: AssemblyCompany("Swarmlock")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
+[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyFileVersion("0.4.1.0")]
 
 // A read-only window onto part of a file.
 class Slice : Stream {
@@ -118,7 +118,7 @@ static class Setup {
                 if (bare) return;
                 Link(DesktopLink); Link(MenuLink);
                 using (RegistryKey r = Registry.CurrentUser.CreateSubKey(RegPath)) {
-                    r.SetValue("DisplayName", Title); r.SetValue("DisplayVersion", "0.4.0"); r.SetValue("Publisher", "Swarmlock");
+                    r.SetValue("DisplayName", Title); r.SetValue("DisplayVersion", "0.4.1"); r.SetValue("Publisher", "Swarmlock");
                     r.SetValue("InstallLocation", dir); r.SetValue("DisplayIcon", Path.Combine(dir, Exe));
                     r.SetValue("UninstallString", "\"" + Path.Combine(dir, Un) + "\"");
                     r.SetValue("EstimatedSize", (int)(total >> 10), RegistryValueKind.DWord);
