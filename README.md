@@ -28,7 +28,11 @@ It's made for Apple and Intel Macs with macOS 12 or later. It has been tested on
 
 Mac players can't hear browser players in voice chat yet.
 
-## What's new in v0.4.0
+## What's new in v0.4.1
+- **The online server moved,** and this version connects to the new one. Everyone who plays online needs it. To join a friend, leave **Server...** empty and type their code.
+- **Clearer connection errors,** and the main menu shows your version.
+
+## What was new in v0.4.0
 - **Controller support in the 3D version,** for Xbox and PlayStation controllers. See [Controls](#controls).
 - **New shoulder cannon keys:** 7, 8 and 9, because Macs keep F1–F3 for themselves.
 
