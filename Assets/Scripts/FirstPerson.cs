@@ -44,10 +44,11 @@ public class FirstPerson {
         float h = up - slope * d; if (hit != null) h = Mathf.Clamp(h, .35f, 1.65f * hit.root.localScale.y); return feet + dir * d + Vector3.up * Mathf.Max(h, .03f);
     }
     void Hide(Survivor s, bool h) { if (s == null || s.b.go == null) return; foreach (var r in s.b.go.GetComponentsInChildren<MeshRenderer>(true)) r.enabled = !h; if (!h) { s.lamp.transform.localPosition = new Vector3(0, 1.55f, .3f); s.lamp.transform.localRotation = Quaternion.Euler(7, 0, 0); } }
-    public void Look(bool free) {
+    public void Look(bool free, bool stick) {
         bool want = Active && free && !g.auto; if (Cursor.lockState != (want ? CursorLockMode.Locked : CursorLockMode.None)) Cursor.lockState = want ? CursorLockMode.Locked : CursorLockMode.None;
         if (g.steady) { yaw = -4 + 9 * Mathf.Sin(Time.time * .5f); pitch = g.testPitch * Mathf.Sin(Time.time * .7f); return; } if (g.auto) { yaw = Mathf.LerpAngle(yaw, Survivor.Yaw(g.aim), .2f); pitch = g.testPitch * Mathf.Sin(Time.time * .7f); return; }
         if (want && wasLocked) { float mx = Input.GetAxisRaw("Mouse X") * 1.6f * sens, my = Input.GetAxisRaw("Mouse Y") * 1.6f * sens; yaw = Mathf.Repeat(yaw + mx, 360); pitch = Mathf.Clamp(pitch - my, -80, 80); sway = Mathf.Lerp(sway, Mathf.Clamp(mx, -8, 8), .2f); swayY = Mathf.Lerp(swayY, Mathf.Clamp(my, -8, 8), .2f); } wasLocked = want;
+        if (stick && Active && g.pad.look != Vector2.zero) { var l = g.pad.look * g.pad.look.magnitude * g.pad.sens; float lx = l.x * 200 * Time.deltaTime, ly = l.y * 130 * Time.deltaTime; yaw = Mathf.Repeat(yaw + lx, 360); pitch = Mathf.Clamp(pitch + ly, -80, 80); sway = Mathf.Lerp(sway, Mathf.Clamp(lx * 2, -8, 8), .2f); swayY = Mathf.Lerp(swayY, Mathf.Clamp(-ly * 2, -8, 8), .2f); }
         g.aim = (yaw - 90) * Mathf.Deg2Rad; if (g.aim > Mathf.PI) g.aim -= 2 * Mathf.PI;
     }
     public void Camera(Survivor me, float dt, bool active) {
