@@ -93,7 +93,7 @@ If the game has a public https address (for example through Tailscale Funnel), s
 
 **Controller in the 3D version (Xbox or PlayStation):**
 
-This is new in v0.4.0. So far it has only been tested with simulated input, not with a real controller.
+This is new in v0.4.0. It has been tested with an Xbox controller on Windows. PlayStation controllers haven't been tried yet.
 
 | Xbox | PlayStation | Does |
 |---|---|---|
